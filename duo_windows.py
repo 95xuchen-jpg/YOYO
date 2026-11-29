@@ -77,6 +77,36 @@ def arrange_overlap(p, windows):
     return True
 
 
+def focus_for_input(provider, window, rect, stopped):
+    """Activate first, then let the caller recapture before using any game control."""
+    user = provider.user32
+    user.GetForegroundWindow.restype = wintypes.HWND
+    if user.GetForegroundWindow() == window.hwnd:
+        return True
+    if stopped():
+        raise InterruptedError('本轮已停止')
+    user.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user.SetForegroundWindow(window.hwnd)
+    time.sleep(.08)
+    if user.GetForegroundWindow() != window.hwnd:
+        # Windows can decline a foreground request. Only activate via a real
+        # non-client caption; the title, account and client rectangle are rechecked.
+        x, y = rect.x+rect.width//2, rect.y-12
+        user.SendMessageTimeoutW.argtypes = [wintypes.HWND,wintypes.UINT,wintypes.WPARAM,
+                                            wintypes.LPARAM,wintypes.UINT,wintypes.UINT,
+                                            ctypes.POINTER(ctypes.c_size_t)]
+        hit = ctypes.c_size_t()
+        pt = ((y & 65535)<<16) | (x & 65535)
+        ok = user.SendMessageTimeoutW(window.hwnd, 0x84, 0, pt, 2, 150, ctypes.byref(hit))
+        if not ok or hit.value != 2 or stopped():
+            raise ValueError('未能激活游戏窗口，请使用带标题栏的窗口模式。')
+        click_client(provider, window, rect, (400, -12*448/rect.height))
+        time.sleep(.1)
+        if user.GetForegroundWindow() != window.hwnd:
+            raise ValueError('游戏窗口未取得前台焦点，请检查是否有弹窗。')
+    return False
+
+
 def play(dungeons, rounds, windows, stop, emit):
     if len(windows)!=2 or len({w.hwnd for w in windows})!=2 or len({w.pid for w in windows})!=2:
         raise ValueError('请选择两个不同游戏进程的窗口')
@@ -160,6 +190,8 @@ def play(dungeons, rounds, windows, stop, emit):
             if not captured or layout()[0] != captured:
                 return False
             w, rect = windows[i], captured[i]
+            if not focus_for_input(p,w,rect,stopped):
+                return False
             def check_swipe():
                 if layout()[0] != captured:
                     raise ValueError('拖动期间窗口发生变化，请重新开始。')

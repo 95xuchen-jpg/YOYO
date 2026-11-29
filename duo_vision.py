@@ -10,12 +10,16 @@ import numpy as np
 
 
 DUNGEONS = {"水果剧团": "fruit", "挑战十二生肖": "zodiac", "史莱姆居地": "clip7", "十八铜人阵": "clip2"}
-from duo_trail import NAMES, Trail
+from duo_trail import NAMES, Trail, arrow
 from duo_lobby import same_owner
 from duo_coords import Coordinates
 DUNGEONS.update(NAMES)
 
 MAP_X, MAP_Y = 562, 129
+# Calibration from the Fruit Troupe map and its on-screen coordinate display.
+def fruit_atlas_point(pos):
+    return (round(pos[0]*.032783+168.406), round(pos[1]*.032932+90.519))
+
 
 
 @dataclass(frozen=True)
@@ -74,6 +78,9 @@ class Vision:
         self.trail=Trail(self.key) if self.key in NAMES.values() else None
         self.route=self.trail.routes if self.trail else routes[self.key]
         self.path=paths.get(self.key,[])
+        if self.key == 'fruit':
+            party_file = Path(__file__).with_name('duo_trails')/'party.json'
+            self.map_flag = np.asarray(json.loads(party_file.read_text())['flag'], bool)
         if self.trail:
             data.update(self.trail.profile['patterns'])
             data.update(self.trail.party['patterns'])
@@ -184,8 +191,13 @@ class Vision:
             return 'port'
         return 'unknown'
 
-    def destination(self, im, goal, used):
+    def destination(self, im, goal, used, position=None):
         origin = map_origin(self.atlas, im)
+        if origin is None and self.key == 'fruit' and position is not None:
+            pointer = arrow(im, self.map_flag)
+            if pointer is not None:
+                x, y = fruit_atlas_point(position)
+                origin = round(x+MAP_X-pointer[0]), round(y+MAP_Y-pointer[1])
         if origin is None:
             return None
         def screen(p):

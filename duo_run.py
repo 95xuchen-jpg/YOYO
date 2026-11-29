@@ -4,7 +4,7 @@ from math import dist
 import time
 
 from duo_trail import party_visible, same_portrait
-from duo_vision import Action, Vision, matching_rosters
+from duo_vision import Action, Vision, fruit_atlas_point, matching_rosters
 from duo_lobby import card_label, catalog_view
 
 
@@ -28,6 +28,12 @@ class Role:
     returned: bool = False
     close_to_goal: bool = False
     last_walk: float = -100
+    position: tuple | None = None
+    walk_goal: tuple | None = None
+    motion_anchor: tuple | None = None
+    motion_time: float = 0
+    walk_failures: int = 0
+    map_redraws: int = 0
     intermediates: set = field(default_factory=set)
     last_action: str = ''
     attempts: int = 0
@@ -37,6 +43,9 @@ class Role:
 
     def advance(self):
         self.close_to_goal = False
+        self.map_redraws = 0
+        self.walk_goal = None
+        self.walk_failures = 0
         self.model_clicks = 0
         self.model_reapproached = False
         self.index += 1
@@ -82,6 +91,19 @@ class Run:
                 r.last_action, r.attempts = '', 0
             if self.started and sc in ('field','map','battle'):
                 r.entered = True
+            if self.started and self.vision.key == 'fruit' and sc in ('field','map'):
+                r.position = self.vision.coords.read(im, sc=='map')
+                if r.walk_goal and r.position is not None:
+                    if r.motion_anchor is None or dist(r.position, r.motion_anchor) >= 75:
+                        r.motion_anchor = r.position
+                        r.motion_time = now
+                    direct = r.index < len(self.vision.route[i]) and r.walk_goal == tuple(self.vision.route[i][r.index])
+                    tolerance = 14 if direct and not r.model_reapproached else 7
+                    if dist(fruit_atlas_point(r.position), r.walk_goal) <= tolerance:
+                        r.intermediates.add(r.walk_goal)
+                        r.walk_goal = None
+                        r.routed = True
+                        r.walk_failures = 0
             tr=self.vision.trail
             if tr and self.started and r.entered:
                 if tr.counter is not None and not self.kills_done and sc in ('field','map','battle'):
@@ -93,8 +115,10 @@ class Run:
                     gx,gy,kind,_=tr.routes[i][r.index]
                     pos=tr.ocr.read(im,sc=='map')
                     if pos:r.close_to_goal=kind!='walk' and dist(pos,(gx,gy))<=330
+            heading_to_target = (r.walk_goal is not None and r.index < len(self.vision.route[i]) and
+                                 r.walk_goal == tuple(self.vision.route[i][r.index]))
             if sc == 'battle' and (r.targeted or (tr and r.close_to_goal) or
-                                   (not tr and r.routed and self.vision.key != 'clip7')):
+                                   (not tr and self.vision.key != 'clip7' and (r.routed or heading_to_target))):
                 r.fought = True
             if r.fought and sc in ('field','map'):
                 r.advance()
@@ -152,6 +176,48 @@ class Run:
         if fold:
             return Action('收起左侧面板', fold)
         return None
+
+    def fruit_action(self, i, im, sc, now):
+        r, v = self.roles[i], self.vision
+        if not r.entered or sc not in ('field','map') or r.index >= len(v.route[i]):
+            return None
+        target = FRUIT_ENCOUNTERS[i][r.index]
+        pos = v.coords.read(im, sc=='map')
+        near = pos is not None and dist(pos, target) <= 450
+        if r.walk_goal is not None:
+            if now-r.motion_time < 5:
+                return None
+            else:
+                who = '主号' if i == 0 else '副号'
+                if r.walk_failures >= 2:
+                    raise ValueError(f'{who}寻路三次未确认位移，当前坐标 {pos}，目标 {target}，画面 {sc}')
+                return Action('坐标未推进，重新寻路')
+        if near and (not r.model_reapproached or r.routed):
+            if sc == 'map':
+                return Action('收起地图',(781,114))
+            if not r.targeted or now-r.last_time > 4:
+                action = self.model_action(im, i)
+                if action:
+                    return action
+                if now-max(r.since, r.motion_time, r.last_time) > 5:
+                    if not r.model_reapproached:
+                        return Action('重新靠近目标')
+                    raise ValueError(f'已抵达 {pos}，仍无法确认路线第 {r.index+1} 个目标人物')
+            return None
+        if sc == 'field':
+            return Action('展开副本地图',(737,54))
+        if i == 0 and r.index == 0 and r.walk_failures == 1 and pos and dist(pos,(4255,7488)) < 800:
+            # Use the first turning point actually traversed by the host in the recording.
+            via = fruit_atlas_point((5167,7667))
+            route = v.destination(im, via, r.intermediates, pos)
+            if isinstance(route, Action):
+                return Action('途经地图路点', route.point), via
+        destination = v.destination(im, v.route[i][r.index], r.intermediates, pos)
+        if destination or now-r.since < 4:
+            return destination
+        if r.map_redraws >= 2:
+            raise ValueError(f'路线第 {r.index+1} 段地图无法定位，当前坐标 {pos}，目标 {target}')
+        return Action('地图未定位，重新展开', (781,114))
 
     def trail_action(self,i,images,scenes,now):
         v=self.vision
@@ -266,6 +332,7 @@ class Run:
         if (v.key == 'clip7' and sc == 'field' and v.find(im, 'team_invite_text') and
                 not v.find(im, v.key+'_fieldname')):
             return Action('查看过关条件', (20,163))
+        if v.key == 'fruit':return self.fruit_action(i, im, sc, now)
         if v.trail:return self.trail_action(i,images,scenes,now)
         if sc not in ('field','map') or not r.entered:
             return None
@@ -273,13 +340,9 @@ class Run:
         if r.index >= len(route):
             return None
         if sc=='field':
-            pos = v.coords.read(im, False) if v.key == 'fruit' else None
-            near = pos is not None and dist(pos, FRUIT_ENCOUNTERS[i][r.index]) <= 450
-            arrived = r.routed or (near and not r.model_reapproached)
-            if not arrived and now-r.last_walk>=2 and not v.find(im,'walking'):
+            if not r.routed and now-r.last_walk>=2 and not v.find(im,'walking'):
                 return Action('展开副本地图',(737,54))
-            if (arrived and (pos is None or near) and now-r.last_walk>1.2
-                and (not r.targeted or now-r.last_time>4)):
+            if r.routed and now-r.last_walk>1.2 and (not r.targeted or now-r.last_time>4):
                 if (v.key != 'clip7' or self.slime_boss) and not v.find(im, 'walking'):
                     action = self.model_action(im, i)
                     if action:return action
@@ -313,6 +376,20 @@ class Run:
         elif key=='重复清怪巡逻':
             r.index=intermediate
             r.targeted=r.fought=r.close_to_goal=False
+        elif key=='地图未定位，重新展开':
+            r.map_redraws += 1
+        elif self.vision.key=='fruit' and key in ('前往目标','途经地图路点'):
+            r.map_redraws = 0
+            r.walk_goal = tuple(intermediate or self.vision.route[i][r.index])
+            r.motion_time = r.last_walk = now
+            r.motion_anchor = r.position
+            r.routed = False
+        elif key=='坐标未推进，重新寻路':
+            if r.walk_goal != tuple(self.vision.route[i][r.index]):
+                r.intermediates.add(r.walk_goal)
+            r.walk_goal = None
+            r.walk_failures += 1
+            r.routed = False
         elif key=='前往目标': r.routed=True; r.last_walk=now
         elif key=='途经地图路点': r.intermediates.add(intermediate); r.last_walk=now
         elif key=='与目标交互':
@@ -323,6 +400,7 @@ class Run:
             r.routed=False
             r.intermediates.clear()
         elif key=='重新靠近目标':
+            r.walk_goal=None
             r.model_reapproached=True
             r.model_clicks=0
             r.targeted=r.routed=False
@@ -377,17 +455,21 @@ def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.m
                     continue
             fresh=capture()
             current=[run.vision.scene(im) for im in fresh]
-            if current!=scenes:
-                break
+            independent = run.started and run.vision.key=='fruit' and r.entered and scenes[i] in ('map','field')
+            if current[i]!=scenes[i] or (not independent and current!=scenes):
+                continue
             second,second_step=unpack(run.propose(i,fresh,current,clock()))
             if (not second or second.name!=action.name or step!=second_step or
                 dist(second.point,action.point)>5 or stopped()):
-                break
-            if second.name not in ('重新靠近目标','切换巡逻路点','重新定位目标','已到路线坐标','重复清怪巡逻'):
+                continue
+            if second.name not in ('坐标未推进，重新寻路','重新靠近目标','切换巡逻路点','重新定位目标','已到路线坐标','重复清怪巡逻'):
                 if send(i,second) is False:
                     break
             run.sent(i,second,step,clock())
-            log(i,second.name,r.index+1)
+            event = second.name
+            if run.vision.key == 'fruit' and r.entered and r.index < len(FRUIT_ENCOUNTERS[i]):
+                event += f' · 当前 {r.position} · 目标 {FRUIT_ENCOUNTERS[i][r.index]}'
+            log(i,event,r.index+1)
             turn=1-i
             break
         wait(.12)
