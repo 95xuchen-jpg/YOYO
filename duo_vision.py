@@ -116,6 +116,19 @@ class Vision:
                 matches.append(self.find(im, 'plus', (638,y-15,674,y+15)))
         return matches[0] if len(matches) == 1 else None
 
+    def create_button(self, im):
+        button = self.find(im, 'create')
+        if button:
+            return button
+        # The cursor can cover the caption. Both blue ends must remain visible.
+        left = self.find(im, 'create_left_edge', threshold=.88)
+        right = self.find(im, 'create_right_edge', threshold=.88)
+        if left and right and 73 <= right[0]-left[0] <= 86 and abs(left[1]-right[1]) <= 2:
+            b, g, r = im[left[1], left[0]].astype(int)
+            if b-r > 45 and b > g:
+                return ((left[0]+right[0])//2, (left[1]+right[1])//2)
+        return None
+
     def scene(self, im):
         has = lambda key: self.find(im, key) is not None
         if self.trail and has('idle_gesture'): return 'idle'
@@ -133,13 +146,15 @@ class Vision:
         if has('room'):
             return 'room'
         if has('detail'):
-            return 'detail' if has(self.key+'_detailname') and has('create') else 'other_detail'
+            return 'detail' if has(self.key+'_detailname') and self.create_button(im) else 'other_detail'
         if has('list'):
             return 'list'
         if has('daily'):
             return 'daily'
         if has('catalog'):
             return 'catalog'
+        if has('north_south_title') and self.find(im, 'port_daily', threshold=.75):
+            return 'north_south'
         if has('beach_title') and self.find(im, 'port_daily', threshold=.75):
             return 'beach'
         if self.trail:
@@ -151,7 +166,8 @@ class Vision:
             if has(self.key+'_fieldname') and not has('big') and self.trail.ocr.read(im,False):
                 return 'field'
             return 'unknown'
-        if has('instance_exit') and self.find(im, self.key+'_mapname', threshold=.86):
+        if (self.find(im, self.key+'_mapname', threshold=.86) and
+            (has('instance_exit') or self.panel_unfolded_button(im) and self.coords.read(im, False))):
             return 'field'
         if has('big') and has(self.key+'_map_title'):
             return 'map'
@@ -185,25 +201,29 @@ class Vision:
             return Action('途经地图路点', screen(step)), step
         return None
 
-    @staticmethod
-    def clear_world(point):
-        x,y=point
-        return not ((x<170 and (y<104 or 125<y<309)) or (x>678 and y<124) or
-                    (422<x<674 and y<58) or (178<x<213 and 125<y<209))
+    def panel_unfolded_button(self, im):
+        # A right-facing arrow is positive evidence that the left panel is folded.
+        return self.find(im, 'panel_unfold', (2,270,38,310), .89)
 
-    def npc(self, im, role=None, index=None):
-        ref = f'{self.key}_npc_{role}_{index}'
-        if ref in self.patterns:
-            template = self.patterns[ref][1]
-            best = (0., None)
-            for scale in (.8,1.,1.2):
-                needle = cv2.resize(template, None, fx=scale, fy=scale)
-                score, (x,y) = peak(im[28:335,40:749], needle)
-                point = (40+x+needle.shape[1]//2, 28+y+needle.shape[0]//2)
-                if self.clear_world(point) and score > best[0]:
-                    best = (score,point)
-            if best[0] >= .87:
-                return best[1]
+    def fold_button(self, im):
+        return self.find(im, 'panel_fold', (2,270,38,310), .89)
+
+    def npc(self, im, role=None, index=None, attempt=0):
+        folded = self.panel_unfolded_button(im) is not None
+        def clear(point):
+            x, y = point
+            if not (8 < x < 792 and 12 < y < 349):
+                return False
+            if (x < 172 and y < 106 or x > 675 and y < 131 or
+                418 < x < 674 and y < 60 or x < 240 and y > 320):
+                return False
+            if 125 < y < 315 and (x < (35 if folded else 176) or 176 < x < 216 and y < 214):
+                return False
+            # The expanded quick menu occupies the right-hand side.
+            if x > 535 and y > 184 and self.find(im, 'quick_menu_open'):
+                return False
+            return True
+
         # Quest marks float and change size with camera perspective. Compare the
         # yellow glyph and violet outline separately, excluding scenery colors.
         def masks(bgr):
@@ -218,9 +238,7 @@ class Vision:
             if not (7 <= w <= 34 and 9 <= h <= 40):
                 continue
             cx, cy = x+w//2, y+h//2
-            if cy>321 or cx<22 or cx>773 or (cx>677 and cy<127) or (cx<210 and 122<cy<314):
-                continue
-            if (cx<219 and cy<103) or (425<cx<670 and cy<59):
+            if not clear((cx, cy)):
                 continue
             # A small open contour may cover just the hook. Match the complete
             # question mark in a bounded search region around it.
@@ -239,19 +257,37 @@ class Vision:
                     scores.append((score,x0+u+a.shape[1]//2,y0+v+a.shape[0]//2,factor))
             if scores:
                 score,mx,my,scale=max(scores)
-                candidates.append((score,mx,my,scale))
+                # Calibrate the body relative to the live marker. Retried clicks use
+                # a different vertical band and are always computed from a fresh frame.
+                band = (49, 56, 43)[min(attempt, 2)]
+                point = (mx-round(2*scale), round(my+band*scale))
+                if self.key == 'fruit':
+                    roi = (max(0,mx-34), min(447,my+12), min(800,mx+35), min(448,my+100))
+                    body = self.find(im, 'fruit_guard_body', roi, .83)
+                    if body:
+                        point = (body[0]-2, body[1]+(7,13,2)[min(attempt,2)])
+                if clear(point):
+                    candidates.append((score, point))
         if candidates:
-            score,x,y,scale=max(candidates)
-            target=(x,min(345,round(y+43*scale)))
-            if (target[0]<216 and 122<target[1]<315) or (target[0]>675 and target[1]<127):
-                return None
-            return target
+            return max(candidates)[1]
+        ref = f'{self.key}_npc_{role}_{index}'
+        if ref in self.patterns:
+            template = self.patterns[ref][1]
+            best = (0., None)
+            for scale in (.8,1.,1.2):
+                needle = cv2.resize(template, None, fx=scale, fy=scale)
+                score, (x,y) = peak(im[28:335,40:749], needle)
+                point = (40+x+needle.shape[1]//2, 28+y+needle.shape[0]//2+min(attempt,2)*2)
+                if clear(point) and score > best[0]:
+                    best = (score,point)
+            if best[0] >= .87:
+                return best[1]
         if self.trail:
             for key,(box,needle) in self.patterns.items():
                 if not key.startswith(self.key+'_sprite_'):continue
                 score,(x,y)=peak(im[30:323,42:747],needle)
                 pt=42+x+needle.shape[1]//2,30+y+needle.shape[0]//2
-                if score>.84 and self.clear_world(pt):return pt
+                if score>.84 and clear(pt):return pt
         return None
 
 

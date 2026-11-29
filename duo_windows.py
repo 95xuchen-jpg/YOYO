@@ -16,6 +16,67 @@ from fruit_actions import click_client
 from windows_provider import WindowsClientProvider
 
 
+def paired_bounds(work, sizes, insets):
+    """Fit two window frames inside one monitor, preserving each client aspect ratio."""
+    left, top, right, bottom = work
+    width, height = right-left, bottom-top
+    gap = 8
+    scale = min(1., (width-gap-sum(w for w,h in insets))/sum(w for w,h in sizes),
+                min((height-extra_h)/h for (_,h),(_,extra_h) in zip(sizes,insets)))
+    if any(int(h*scale) < 300 for _,h in sizes):
+        return None
+    frames = [(int(w*scale)+dw, int(h*scale)+dh)
+              for (w,h),(dw,dh) in zip(sizes,insets)]
+    x = left+(width-gap-sum(w for w,h in frames))//2
+    positions = []
+    for w,h in frames:
+        positions.append((x, top+(height-h)//2, w, h))
+        x += w+gap
+    return positions
+
+
+def arrange_overlap(p, windows):
+    user = p.user32
+    rects = [p.client_rect(w.hwnd) for w in windows]
+    if not all(rects) or any(user.IsIconic(w.hwnd) for w in windows):
+        return False
+    outer = []
+    user.GetWindowRect.argtypes = [wintypes.HWND,ctypes.POINTER(wintypes.RECT)]
+    for w in windows:
+        box = wintypes.RECT()
+        if not user.GetWindowRect(w.hwnd,ctypes.byref(box)):
+            return False
+        outer.append(box)
+    def covers(box, client):
+        return (box.left < client.x+client.width and box.right > client.x and
+                box.top < client.y+client.height and box.bottom > client.y)
+    if not (covers(outer[0],rects[1]) or covers(outer[1],rects[0])):
+        return False
+    class MonitorInfo(ctypes.Structure):
+        _fields_ = [('size',wintypes.DWORD),('monitor',wintypes.RECT),
+                    ('work',wintypes.RECT),('flags',wintypes.DWORD)]
+    user.MonitorFromWindow.argtypes = [wintypes.HWND,wintypes.DWORD]
+    user.MonitorFromWindow.restype = wintypes.HANDLE
+    user.GetMonitorInfoW.argtypes = [wintypes.HANDLE,ctypes.POINTER(MonitorInfo)]
+    monitor = user.MonitorFromWindow(windows[0].hwnd,2)
+    info = MonitorInfo()
+    info.size = ctypes.sizeof(info)
+    if not user.GetMonitorInfoW(monitor,ctypes.byref(info)):
+        return False
+    work = info.work
+    sizes = [(r.width,r.height) for r in rects]
+    insets = [(b.right-b.left-r.width,b.bottom-b.top-r.height) for b,r in zip(outer,rects)]
+    positions = paired_bounds((work.left,work.top,work.right,work.bottom),sizes,insets)
+    if not positions:
+        raise ValueError('工作区放不下两个游戏窗口，请调整窗口大小。')
+    user.SetWindowPos.argtypes = [wintypes.HWND,wintypes.HWND,ctypes.c_int,ctypes.c_int,
+                                  ctypes.c_int,ctypes.c_int,wintypes.UINT]
+    for w,bounds in zip(windows,positions):
+        if p.identity(w.hwnd)!=w or not user.SetWindowPos(w.hwnd,None,*bounds,0x14):
+            raise ValueError('游戏窗口自动并排失败，请手动将两窗分开。')
+    return True
+
+
 def play(dungeons, rounds, windows, stop, emit):
     if len(windows)!=2 or len({w.hwnd for w in windows})!=2 or len({w.pid for w in windows})!=2:
         raise ValueError('请选择两个不同游戏进程的窗口')
@@ -62,6 +123,7 @@ def play(dungeons, rounds, windows, stop, emit):
             nonlocal captured
             deadline = time.monotonic()+15
             notice = ''
+            arranged = False
             while not stopped():
                 rects, reason = layout()
                 if rects:
@@ -80,6 +142,11 @@ def play(dungeons, rounds, windows, stop, emit):
                         return images
                     reason = '窗口位置正在变化'
                 captured = None
+                if not arranged and arrange_overlap(p, windows):
+                    arranged = True
+                    log(-1, '已将相互遮挡的两扇游戏窗口并排，正在重新识别', 0)
+                    stop.wait(.35)
+                    continue
                 if reason != notice:
                     log(-1, reason+'，等待画面稳定', 0)
                     notice = reason
@@ -161,7 +228,7 @@ def gui():
     root.title('YOYO · 双账号日常副本')
     body=ttk.Frame(root,padding=15)
     body.pack(fill='both',expand=True)
-    ttk.Label(body,text='可从新手海滩或曼谷港开始，请开启游戏内自动战斗。助手会建公开房，副号按房主名称加入。').grid(row=0,columnspan=3,sticky='w')
+    ttk.Label(body,text='可从北岛-南、新手海滩或曼谷港开始，请开启游戏内自动战斗。助手会建公开房，副号按房主名称加入。').grid(row=0,columnspan=3,sticky='w')
     ttk.Label(body,text='运行期间保持两个游戏窗口并排可见。随时按 F8 停止。').grid(row=1,columnspan=3,sticky='w',pady=(0,10))
     query=tk.StringVar(value='飘流')
     ttk.Label(body,text='窗口标题包含').grid(row=2,column=0,sticky='w')

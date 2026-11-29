@@ -8,11 +8,20 @@ from duo_vision import Action, Vision, matching_rosters
 from duo_lobby import card_label, catalog_view
 
 
+# Character positions recorded at each Fruit Troupe encounter, in route order.
+FRUIT_ENCOUNTERS = (
+    ((5205,4264),(6729,2709),(5090,1272),(4072,2201),(2847,3044),(1566,4636),(3332,6197)),
+    ((5496,6330),(8689,4989),(7790,4037)),
+)
+
+
 @dataclass
 class Role:
     index: int = 0
     routed: bool = False
     targeted: bool = False
+    model_clicks: int = 0
+    model_reapproached: bool = False
     fought: bool = False
     entered: bool = False
     settled: bool = False
@@ -28,6 +37,8 @@ class Role:
 
     def advance(self):
         self.close_to_goal = False
+        self.model_clicks = 0
+        self.model_reapproached = False
         self.index += 1
         self.routed = self.targeted = self.fought = False
         self.intermediates.clear()
@@ -89,7 +100,7 @@ class Run:
                 r.advance()
             if self.started and r.entered and sc == 'settle':
                 r.settled = True
-            if r.settled and sc in ('port', 'beach'):
+            if r.settled and sc in ('port', 'beach', 'north_south'):
                 r.returned = True
             if (self.vision.key == 'clip7' and r.entered and not self.slime_boss
                 and sc in ('map','field','battle') and self.vision.find(im,'slime_ready')):
@@ -128,6 +139,20 @@ class Run:
         tab=v.find(im,'party_tab',threshold=.72)
         return Action('打开队伍页签',tab) if tab else None
 
+    def model_action(self, im, i):
+        role = self.roles[i]
+        if role.model_clicks >= 3:
+            if self.vision.key == 'fruit' and not role.model_reapproached:
+                return Action('重新靠近目标')
+            raise ValueError('已尝试点击人物模型，仍未触发交互，请检查目标前方是否有遮挡。')
+        point = self.vision.npc(im, i, role.index, role.model_clicks)
+        if point:
+            return Action('与目标交互', point)
+        fold = self.vision.fold_button(im)
+        if fold:
+            return Action('收起左侧面板', fold)
+        return None
+
     def trail_action(self,i,images,scenes,now):
         v=self.vision
         tr=v.trail
@@ -157,8 +182,8 @@ class Run:
             if sc=='map':return Action('收起地图',(781,114))
             if kind=='visit' and r.targeted and now-r.last_time>3:return Action('已到路线坐标'),r.index
             if not r.targeted or now-r.last_time>=4:
-                point=v.npc(im,i,r.index)
-                if point:return Action('与目标交互',point)
+                action = self.model_action(im, i)
+                if action:return action
                 if kind=='visit':return Action('已到路线坐标'),r.index
             return None
         if now-r.last_walk<2:return None
@@ -187,14 +212,14 @@ class Run:
             return None
         if not self.started:
             if i == 0 and sc == 'detail' and not self.public_confirmed:
-                button = v.find(im, 'create')
+                button = v.create_button(im)
                 return Action('创建房间', button) if button else None
             if i==0 and self.host_created and sc=='private_settings':
                 return Action('改为公开房间',(386,205))
             if i==0 and self.host_created and sc=='public_settings':
                 ok=v.find(im,'orange_ok')
                 if ok:return Action('确认创建公开房',ok)
-            if sc in ('port','beach'):
+            if sc in ('port','beach','north_south'):
                 button=v.find(im,'port_daily',threshold=.72) or v.find(im,'dailybutton',threshold=.72)
                 return Action('打开日常',button) if button else None
             if sc=='daily':
@@ -248,12 +273,16 @@ class Run:
         if r.index >= len(route):
             return None
         if sc=='field':
-            if not r.routed and now-r.last_walk>=2 and not v.find(im,'walking'):
+            pos = v.coords.read(im, False) if v.key == 'fruit' else None
+            near = pos is not None and dist(pos, FRUIT_ENCOUNTERS[i][r.index]) <= 450
+            arrived = r.routed or (near and not r.model_reapproached)
+            if not arrived and now-r.last_walk>=2 and not v.find(im,'walking'):
                 return Action('展开副本地图',(737,54))
-            if r.routed and now-r.last_walk>1.2 and (not r.targeted or now-r.last_time>4):
-                npc = v.npc(im,i,r.index)
-                if npc and (v.key!='clip7' or self.slime_boss):
-                    return Action('与目标交互',npc)
+            if (arrived and (pos is None or near) and now-r.last_walk>1.2
+                and (not r.targeted or now-r.last_time>4)):
+                if (v.key != 'clip7' or self.slime_boss) and not v.find(im, 'walking'):
+                    action = self.model_action(im, i)
+                    if action:return action
             if r.routed and now-r.last_walk>8 and not v.find(im,'walking'):
                 if v.key=='clip7' and not self.slime_boss:
                     return Action('切换巡逻路点')
@@ -286,10 +315,17 @@ class Run:
             r.targeted=r.fought=r.close_to_goal=False
         elif key=='前往目标': r.routed=True; r.last_walk=now
         elif key=='途经地图路点': r.intermediates.add(intermediate); r.last_walk=now
-        elif key=='与目标交互': r.targeted=True
+        elif key=='与目标交互':
+            r.targeted=True
+            r.model_clicks+=1
         elif key=='切换巡逻路点':
             r.index=1-r.index
             r.routed=False
+            r.intermediates.clear()
+        elif key=='重新靠近目标':
+            r.model_reapproached=True
+            r.model_clicks=0
+            r.targeted=r.routed=False
             r.intermediates.clear()
         elif key=='重新定位目标':
             r.routed=False
@@ -347,7 +383,7 @@ def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.m
             if (not second or second.name!=action.name or step!=second_step or
                 dist(second.point,action.point)>5 or stopped()):
                 break
-            if second.name not in ('切换巡逻路点','重新定位目标','已到路线坐标','重复清怪巡逻'):
+            if second.name not in ('重新靠近目标','切换巡逻路点','重新定位目标','已到路线坐标','重复清怪巡逻'):
                 if send(i,second) is False:
                     break
             run.sent(i,second,step,clock())
