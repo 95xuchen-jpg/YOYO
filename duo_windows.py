@@ -21,28 +21,33 @@ def play(dungeons, rounds, windows, stop, emit):
         raise ValueError('请选择两个不同游戏进程的窗口')
     p=WindowsClientProvider()
     user=p.user32
-    user.GetForegroundWindow.restype=wintypes.HWND
-    rects=[]
+    user.IsIconic.argtypes = [wintypes.HWND]
+    user.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+    user.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+    user.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
     for w in windows:
-        if p.bind(w.hwnd)!=w:
+        if p.bind(w.hwnd) != w:
             raise ValueError('选中的游戏窗口已变化')
-        rect=p.client_rect(w.hwnd)
-        if not rect or rect.height<300 or abs(rect.width/rect.height-16/9)>.055:
-            raise ValueError('两个客户区均需使用约 16:9 的窗口模式')
-        rects.append(rect)
-    def check():
-        if user.GetAsyncKeyState(0x77) & 0x8001:
-            stop.set()
-        for w,rect in zip(windows,rects):
-            if p.identity(w.hwnd)!=w or p.client_rect(w.hwnd)!=rect or not p.visible_dpi(w.hwnd,rect):
-                raise ValueError('窗口移动、遮挡、最小化或绑定变化，请重新开始')
     def stopped():
         if user.GetAsyncKeyState(0x77) & 0x8001:
             stop.set()
         return stop.is_set()
-    left,top=min(r.x for r in rects),min(r.y for r in rects)
-    box=dict(left=left,top=top,width=max(r.x+r.width for r in rects)-left,
-             height=max(r.y+r.height for r in rects)-top)
+
+    def layout():
+        result = []
+        for label, w in zip(('主号', '副号'), windows):
+            if p.identity(w.hwnd) != w:
+                raise ValueError(label+'游戏窗口已关闭或绑定已变化，请重新选择。')
+            rect = p.client_rect(w.hwnd)
+            if not rect or user.IsIconic(w.hwnd):
+                return None, label+'游戏窗口已最小化'
+            if rect.height < 300 or abs(rect.width/rect.height-16/9) > .055:
+                raise ValueError(label+'客户区需要约 16:9 的窗口模式')
+            if not p.visible_dpi(w.hwnd, rect):
+                return None, label+'游戏画面被遮挡或未完整显示'
+            result.append(rect)
+        return result, ''
+
     folder=Path.home()/'YOYO_Logs'
     folder.mkdir(parents=True,exist_ok=True)
     path=folder / f'duo-{time.strftime("%Y%m%d-%H%M%S")}-{os.getpid()}.jsonl'
@@ -52,26 +57,50 @@ def play(dungeons, rounds, windows, stop, emit):
             out.write(json.dumps(dict(time=time.strftime('%H:%M:%S'),role=i,event=event,
                                       step=step,dungeon=dungeon),ensure_ascii=False)+'\n')
             emit(event if i<0 else f'{dungeon} · {"主号" if i==0 else "副号"} · {event} · 路线 {step}')
+        captured = None
         def capture():
-            check()
-            image=np.asarray(desktop.grab(box))[:,:,:3]
-            images=[]
-            for r in rects:
-                x,y=r.x-left,r.y-top
-                images.append(cv2.resize(image[y:y+r.height,x:x+r.width], (800,448),
-                                         interpolation=cv2.INTER_AREA))
-            check()
-            return images
+            nonlocal captured
+            deadline = time.monotonic()+15
+            notice = ''
+            while not stopped():
+                rects, reason = layout()
+                if rects:
+                    left, top = min(r.x for r in rects), min(r.y for r in rects)
+                    box = dict(left=left, top=top,
+                               width=max(r.x+r.width for r in rects)-left,
+                               height=max(r.y+r.height for r in rects)-top)
+                    frame = np.asarray(desktop.grab(box))[:,:,:3]
+                    if layout()[0] == rects:
+                        captured = rects
+                        images = []
+                        for r in rects:
+                            x, y = r.x-left, r.y-top
+                            images.append(cv2.resize(frame[y:y+r.height, x:x+r.width], (800,448),
+                                                     interpolation=cv2.INTER_AREA))
+                        return images
+                    reason = '窗口位置正在变化'
+                captured = None
+                if reason != notice:
+                    log(-1, reason+'，等待画面稳定', 0)
+                    notice = reason
+                if time.monotonic() >= deadline:
+                    raise ValueError(reason+'，请将两个窗口并排显示后重新开始。')
+                stop.wait(.2)
+            raise InterruptedError('本轮已停止')
         def send(i,action):
-            check()
             if stopped():
                 raise InterruptedError('本轮已停止')
-            w=windows[i]
+            if not captured or layout()[0] != captured:
+                return False
+            w, rect = windows[i], captured[i]
+            def check_swipe():
+                if layout()[0] != captured:
+                    raise ValueError('拖动期间窗口发生变化，请重新开始。')
             swipes={'解除游戏省电模式':(322,492,224),'向后翻副本目录':(613,261,268),'向前翻副本目录':(240,592,268)}
             if action.name in swipes:
-                swipe(user,w,rects[i],check,stopped,*swipes[action.name])
+                swipe(user,w,rect,check_swipe,stopped,*swipes[action.name])
                 return
-            click_client(p,w,rects[i],action.point)
+            click_client(p,w,rect,action.point)
         def run_one(name,index,total):
             nonlocal dungeon
             dungeon=name
@@ -132,7 +161,7 @@ def gui():
     root.title('YOYO · 双账号日常副本')
     body=ttk.Frame(root,padding=15)
     body.pack(fill='both',expand=True)
-    ttk.Label(body,text='两个角色停在曼谷港，开启游戏内自动战斗。助手会建公开房，副号按房主名称加入。').grid(row=0,columnspan=3,sticky='w')
+    ttk.Label(body,text='可从新手海滩或曼谷港开始，请开启游戏内自动战斗。助手会建公开房，副号按房主名称加入。').grid(row=0,columnspan=3,sticky='w')
     ttk.Label(body,text='运行期间保持两个游戏窗口并排可见。随时按 F8 停止。').grid(row=1,columnspan=3,sticky='w',pady=(0,10))
     query=tk.StringVar(value='飘流')
     ttk.Label(body,text='窗口标题包含').grid(row=2,column=0,sticky='w')

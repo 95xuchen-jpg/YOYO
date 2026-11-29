@@ -12,6 +12,7 @@ import numpy as np
 DUNGEONS = {"水果剧团": "fruit", "挑战十二生肖": "zodiac", "史莱姆居地": "clip7", "十八铜人阵": "clip2"}
 from duo_trail import NAMES, Trail
 from duo_lobby import same_owner
+from duo_coords import Coordinates
 DUNGEONS.update(NAMES)
 
 MAP_X, MAP_Y = 562, 129
@@ -77,6 +78,8 @@ class Vision:
             data.update(self.trail.profile['patterns'])
             data.update(self.trail.party['patterns'])
         data.update(json.loads((Path(__file__).with_name('duo_trails')/'public_lobby.json').read_text()))
+        data.update(json.loads((Path(__file__).with_name('duo_trails')/'instance_ui.json').read_text()))
+        self.coords = self.trail.ocr if self.trail else Coordinates()
         self.patterns = {}
         for name, (box, encoded) in data.items():
             if name.endswith('_atlas') and name != self.key + '_atlas':
@@ -137,6 +140,8 @@ class Vision:
             return 'daily'
         if has('catalog'):
             return 'catalog'
+        if has('beach_title') and self.find(im, 'port_daily', threshold=.75):
+            return 'beach'
         if self.trail:
             if has('party_panel'): return 'party_panel'
             if has('port') or has('port_big'): return 'port'
@@ -146,6 +151,12 @@ class Vision:
             if has(self.key+'_fieldname') and not has('big') and self.trail.ocr.read(im,False):
                 return 'field'
             return 'unknown'
+        if has('instance_exit') and self.find(im, self.key+'_mapname', threshold=.86):
+            return 'field'
+        if has('big') and has(self.key+'_map_title'):
+            return 'map'
+        if has('battle') and has('battle_auto_label'):
+            return 'battle'
         if has(self.key+'_fieldname'):
             if has('battle'):
                 return 'battle'
@@ -153,7 +164,7 @@ class Vision:
                 return 'map'
             if has(self.key+'_mapname'):
                 return 'field'
-        if has('port') or has('port_big'):
+        if not has('instance_exit') and (has('port') or has('port_big')):
             return 'port'
         return 'unknown'
 
@@ -244,14 +255,15 @@ class Vision:
         return None
 
 
-def matching_rosters(images):
+def matching_rosters(images, owner_frame=None):
     """Compare both nonempty names between the two clients, allowing a small UI shift."""
     main, guest = images
     offsets = []
     for top in (159, 205):
         # Compare the lower strokes. The toast overlays the cap line of the host
         # name, and its opacity changes while the guest control becomes active.
-        ink = cv2.cvtColor(main[top:top+8,347:426], cv2.COLOR_BGR2GRAY)
+        source = owner_frame if top == 159 and owner_frame is not None else main
+        ink = cv2.cvtColor(source[top:top+8,347:426], cv2.COLOR_BGR2GRAY)
         search = cv2.cvtColor(guest[top-7:top+15,335:438], cv2.COLOR_BGR2GRAY)
         if ink.std() < 14 or np.count_nonzero(ink > np.median(ink)+22) < 24:
             return False

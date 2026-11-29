@@ -44,10 +44,25 @@ class Run:
         self.public_confirmed = False
         self.join_attempts = 0
         self.last_join = -100
+        self.owner_frame = None
+        self.spawn_since = None
         self.slime_boss = False
         self.invited = self.accepted = self.in_party = self.kills_done = False
 
     def observe(self, images, scenes, now):
+        if not self.started:
+            if scenes == ['room', 'list'] and self.vision.host_waiting(images[0]):
+                self.owner_frame = images[0]
+            # Only adopt an already-entered run at the recorded two-player starting point.
+            at_spawn = (self.vision.key == 'fruit' and scenes == ['field', 'field'] and
+                        all(self.vision.find(im, 'two_of_eight') and
+                            self.vision.coords.read(im, False) == (4255, 7488) for im in images))
+            if not at_spawn:
+                self.spawn_since = None
+            elif self.spawn_since is None:
+                self.spawn_since = now
+            elif now-self.spawn_since >= .35:
+                self.started = True
         for i, (r, sc, im) in enumerate(zip(self.roles, scenes, images)):
             if i==0 and not self.started and sc=='catalog':
                 self.catalog_image=catalog_view(im)
@@ -74,7 +89,7 @@ class Run:
                 r.advance()
             if self.started and r.entered and sc == 'settle':
                 r.settled = True
-            if r.settled and sc == 'port':
+            if r.settled and sc in ('port', 'beach'):
                 r.returned = True
             if (self.vision.key == 'clip7' and r.entered and not self.slime_boss
                 and sc in ('map','field','battle') and self.vision.find(im,'slime_ready')):
@@ -171,14 +186,15 @@ class Run:
         if r.returned:
             return None
         if not self.started:
-            if i == 0 and sc == 'detail' and not self.host_created:
-                return Action('创建房间',(605,402))
+            if i == 0 and sc == 'detail' and not self.public_confirmed:
+                button = v.find(im, 'create')
+                return Action('创建房间', button) if button else None
             if i==0 and self.host_created and sc=='private_settings':
                 return Action('改为公开房间',(386,205))
-            if i==0 and self.host_created and sc=='public_settings' and not self.public_confirmed:
+            if i==0 and self.host_created and sc=='public_settings':
                 ok=v.find(im,'orange_ok')
                 if ok:return Action('确认创建公开房',ok)
-            if sc=='port':
+            if sc in ('port','beach'):
                 button=v.find(im,'port_daily',threshold=.72) or v.find(im,'dailybutton',threshold=.72)
                 return Action('打开日常',button) if button else None
             if sc=='daily':
@@ -212,7 +228,8 @@ class Run:
                 and v.find(im,'host_kick') and v.find(images[1],'guest')
                 and v.find(im,'third_empty') and v.find(images[1],'third_empty')
                 and v.find(im,'empty4') and v.find(images[1],'empty4')
-                and matching_rosters(images)):
+                and (matching_rosters(images) or
+                     self.owner_frame is not None and matching_rosters(images, self.owner_frame))):
                 return Action('双号到齐，开始挑战',(462,367))
             return None
         if sc=='idle' and r.entered:
@@ -221,6 +238,9 @@ class Run:
             return Action('前往领奖', v.find(im,'reward') or (v.find(im,'reward_alt',threshold=.65) if v.trail else None) or (586,337))
         if sc=='dialog' and r.entered:
             return Action('继续副本对话',v.find(im,'skip'))
+        if (v.key == 'clip7' and sc == 'field' and v.find(im, 'team_invite_text') and
+                not v.find(im, v.key+'_fieldname')):
+            return Action('查看过关条件', (20,163))
         if v.trail:return self.trail_action(i,images,scenes,now)
         if sc not in ('field','map') or not r.entered:
             return None
@@ -328,7 +348,8 @@ def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.m
                 dist(second.point,action.point)>5 or stopped()):
                 break
             if second.name not in ('切换巡逻路点','重新定位目标','已到路线坐标','重复清怪巡逻'):
-                send(i,second)
+                if send(i,second) is False:
+                    break
             run.sent(i,second,step,clock())
             log(i,second.name,r.index+1)
             turn=1-i
