@@ -60,17 +60,18 @@ class Trail:
         if max(scores)<.46 or abs(scores[0]-scores[1])<.065:return None
         return 'complete' if scores[1]>scores[0] else 'pending'
 
-    def destination(self,im,current,goal):
+    def destination(self,im,current,goal,failures=0):
         origin=arrow(im,self.flag)
         if origin is None:return None
         x,y=origin
         dx=(goal[0]-current[0])*self.scale[0]
         dy=(goal[1]-current[1])*self.scale[1]
-        for factor in (1.,.78,.58,.42,.30,.20,.13,.085):
+        for factor in (1.,.78,.58,.42,.30,.20,.13,.085)[failures:]:
             tx,ty=round(x+dx*factor),round(y+dy*factor)
             if (565<=tx<=787 and 131<=ty<=335 and (tx<759 or ty<264)
                     and hypot(tx-x,ty-y)>3):
-                return tx,ty
+                leg = tuple(round(a+(b-a)*factor) for a,b in zip(current,goal))
+                return (tx,ty), leg
         return None
 
 

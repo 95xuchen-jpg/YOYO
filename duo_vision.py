@@ -16,10 +16,27 @@ from duo_coords import Coordinates
 DUNGEONS.update(NAMES)
 
 MAP_X, MAP_Y = 562, 129
-# Calibration from the Fruit Troupe map and its on-screen coordinate display.
-def fruit_atlas_point(pos):
-    return (round(pos[0]*.032783+168.406), round(pos[1]*.032932+90.519))
+# World coordinates to pixels in the stitched map for each recording.
+ATLAS_SCALE = {
+    'fruit': (.032783,168.406,.032932,90.519),
+    'zodiac': (.03243545,219.78858,.03170403,156.91839),
+    'clip2': (.04924846,219.66370,.04891589,94.67924),
+    'clip7': (.02910393,226.11900,.02831247,149.07278),
+}
 
+
+def atlas_point(key,pos):
+    sx,ox,sy,oy = ATLAS_SCALE[key]
+    return round(pos[0]*sx+ox), round(pos[1]*sy+oy)
+
+
+def atlas_world(key,point):
+    sx,ox,sy,oy = ATLAS_SCALE[key]
+    return round((point[0]-ox)/sx), round((point[1]-oy)/sy)
+
+
+def fruit_atlas_point(pos):
+    return atlas_point('fruit',pos)
 
 
 @dataclass(frozen=True)
@@ -78,7 +95,7 @@ class Vision:
         self.trail=Trail(self.key) if self.key in NAMES.values() else None
         self.route=self.trail.routes if self.trail else routes[self.key]
         self.path=paths.get(self.key,[])
-        if self.key == 'fruit':
+        if not self.trail:
             party_file = Path(__file__).with_name('duo_trails')/'party.json'
             self.map_flag = np.asarray(json.loads(party_file.read_text())['flag'], bool)
         if self.trail:
@@ -166,12 +183,12 @@ class Vision:
             return 'beach'
         if self.trail:
             if has('party_panel'): return 'party_panel'
-            if has('port') or has('port_big'): return 'port'
             if has('battle'): return 'battle'
             if has('big') and has(self.key+'_bigtitle'): return 'map'
             if has(self.key+'_mapname') and not has('big'): return 'field'
             if has(self.key+'_fieldname') and not has('big') and self.trail.ocr.read(im,False):
                 return 'field'
+            if has('port') or has('port_big'): return 'port'
             return 'unknown'
         if (self.find(im, self.key+'_mapname', threshold=.86) and
             (has('instance_exit') or self.panel_unfolded_button(im) and self.coords.read(im, False))):
@@ -193,10 +210,10 @@ class Vision:
 
     def destination(self, im, goal, used, position=None):
         origin = map_origin(self.atlas, im)
-        if origin is None and self.key == 'fruit' and position is not None:
+        if origin is None and position is not None:
             pointer = arrow(im, self.map_flag)
             if pointer is not None:
-                x, y = fruit_atlas_point(position)
+                x, y = atlas_point(self.key,position)
                 origin = round(x+MAP_X-pointer[0]), round(y+MAP_Y-pointer[1])
         if origin is None:
             return None
