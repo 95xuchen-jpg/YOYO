@@ -103,6 +103,7 @@ class Vision:
             data.update(self.trail.party['patterns'])
         data.update(json.loads((Path(__file__).with_name('duo_trails')/'public_lobby.json').read_text()))
         data.update(json.loads((Path(__file__).with_name('duo_trails')/'instance_ui.json').read_text()))
+        data.update(json.loads((Path(__file__).with_name('duo_trails')/'battle_ui.json').read_text()))
         self.coords = self.trail.ocr if self.trail else Coordinates()
         self.patterns = {}
         for name, (box, encoded) in data.items():
@@ -155,6 +156,7 @@ class Vision:
 
     def scene(self, im):
         has = lambda key: self.find(im, key) is not None
+        if has('battle_info') and has('round_suffix'): return 'battle'
         if self.trail and has('idle_gesture'): return 'idle'
         if self.trail and has('success') and (has('rewardtext') or has('reward_label')): return 'settle'
         if has('reward') and has('rewardtext'):
