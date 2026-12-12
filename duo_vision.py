@@ -104,6 +104,7 @@ class Vision:
         data.update(json.loads((Path(__file__).with_name('duo_trails')/'public_lobby.json').read_text()))
         data.update(json.loads((Path(__file__).with_name('duo_trails')/'instance_ui.json').read_text()))
         data.update(json.loads((Path(__file__).with_name('duo_trails')/'battle_ui.json').read_text()))
+        data.update(json.loads((Path(__file__).with_name('duo_trails')/'catalog_captions.json').read_text()))
         self.coords = self.trail.ocr if self.trail else Coordinates()
         self.patterns = {}
         for name, (box, encoded) in data.items():
@@ -171,7 +172,7 @@ class Vision:
             return 'unknown'
         if has('room'):
             return 'room'
-        if has('detail'):
+        if has('detail') or has('detail_close') and has(self.key+'_detailname'):
             return 'detail' if has(self.key+'_detailname') and self.create_button(im) else 'other_detail'
         if has('list'):
             return 'list'

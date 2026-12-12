@@ -36,7 +36,7 @@ def same_owner(host,guest,y):
     return True
 
 
-def card_label(im, pattern):
+def card_label(im, pattern, threshold=.85):
     # Only blue title lettering on the two caption lines of the catalog.
     def blue(im):
         b,_,r=cv2.split(im.astype(np.int16))
@@ -54,7 +54,7 @@ def card_label(im, pattern):
             peaks.append((val,(174+x+needle.shape[1]//2,y-14+dy+needle.shape[0]//2)))
         best.append(max(peaks))
     score,pt=max(best)
-    return pt if score>=.85 else None
+    return pt if score>=threshold else None
 
 
 def catalog_view(im):

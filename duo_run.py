@@ -65,6 +65,8 @@ class Run:
         self.swipe_back = False
         self.catalog_image = None
         self.public_confirmed = False
+        self.create_attempts = 0
+        self.create_sent_at = -100
         self.join_attempts = 0
         self.last_join = -100
         self.owner_frame = None
@@ -108,6 +110,13 @@ class Run:
             elif now-self.spawn_since >= .35:
                 self.started = True
         for i, (r, sc, im) in enumerate(zip(self.roles, scenes, images)):
+            if i==0 and not self.started and sc in ('detail','other_detail','list','catalog','daily','port','beach','north_south'):
+                # A confirmation click may return to the previous page without making a room.
+                if self.host_created and now-max(r.since,self.create_sent_at)>=2.5:
+                    self.host_created = self.public_confirmed = False
+                    self.owner_frame = None
+                    self.swipe_before = None
+                    self.swipe_back = False
             if i==0 and not self.started and sc=='catalog':
                 self.catalog_image=catalog_view(im)
             if sc != r.scene:
@@ -308,9 +317,15 @@ class Run:
     def catalog_action(self,im,now):
         role=self.roles[0]
         if now-role.last_time<1.0:return None
-        pattern=self.vision.patterns[self.vision.key+'_detailname'][1]
-        point=card_label(im,pattern)
-        if point:return Action('选择队列副本',point)
+        v = self.vision
+        caption = v.patterns.get(v.key+'_caption')
+        point = card_label(im,caption[1]) if caption else None
+        if not point:
+            # The detail text is drawn in a different font size. Verify the title
+            # again in the detail dialog before allowing any room creation.
+            point = card_label(im,v.patterns[v.key+'_detailname'][1],.76)
+        if point:
+            return Action('选择队列副本',(point[0],point[1]-54))
         reverse=self.swipe_back
         if self.swipe_before is not None and abs(catalog_view(im)-self.swipe_before).mean()<4:
             if reverse:
@@ -324,6 +339,10 @@ class Run:
             return None
         if not self.started:
             if i == 0 and sc == 'detail' and not self.public_confirmed:
+                if now-self.create_sent_at<2.5:
+                    return None
+                if self.create_attempts>=3:
+                    raise ValueError('主号三次点击创建房间后仍在副本详情，请检查次数、入场条件或提示框。')
                 button = v.create_button(im)
                 return Action('创建房间', button) if button else None
             if i==0 and self.host_created and sc=='private_settings':
@@ -384,12 +403,17 @@ class Run:
     def sent(self, i, action, intermediate, now):
         r=self.roles[i]
         key=action.name
-        if key=='创建房间': self.host_created=True
+        if key=='创建房间':
+            self.host_created=True
+            self.create_attempts+=1
+            self.create_sent_at=now
         elif key=='加入主号公开房':
             self.join_selected=True
             self.join_attempts+=1
             self.last_join=now
-        elif key=='确认创建公开房':self.public_confirmed=True
+        elif key=='确认创建公开房':
+            self.public_confirmed=True
+            self.create_sent_at=now
         elif key in ('向后翻副本目录','向前翻副本目录'):
             self.swipe_before=self.catalog_image
             self.swipe_back=key=='向前翻副本目录'
