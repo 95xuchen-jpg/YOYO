@@ -20,7 +20,10 @@ def same_owner(host,guest,y):
     width = max(14, b.shape[1]*2)
     a, b = (cv2.resize(im, (width, 27), interpolation=cv2.INTER_LINEAR) for im in (a, b))
     padded = cv2.copyMakeBorder(b, 2, 2, 3, 3, cv2.BORDER_CONSTANT)
-    if cv2.matchTemplate(padded, a, cv2.TM_CCOEFF_NORMED).max() < .75:
+    if a.std()<6 or b.std()<6:
+        return False
+    score=float(cv2.matchTemplate(padded, a, cv2.TM_CCOEFF_NORMED).max())
+    if not np.isfinite(score) or score < .75:
         return False
     # A different final character can still give two long names a high overall score.
     # Compare short, overlapping sections, explicitly including both ends.
@@ -31,7 +34,8 @@ def same_owner(host,guest,y):
         if piece.std() < 6:
             continue
         score = cv2.matchTemplate(padded[:, x:x+span+6], piece, cv2.TM_CCOEFF_NORMED)
-        if score.max() < .72:
+        best=float(score.max())
+        if not np.isfinite(best) or best < .72:
             return False
     return True
 
@@ -49,10 +53,15 @@ def card_label(im, pattern, threshold=.85):
         peaks=[]
         for scale in (.88,.94,1.,1.06):
             needle=cv2.resize(label,None,fx=scale,fy=scale)
+            if any(a<b for a,b in zip(strip.shape,needle.shape)) or needle.std()<6:
+                continue
             matches=cv2.matchTemplate(strip,needle,cv2.TM_CCOEFF_NORMED)
             _,val,_,(x,dy)=cv2.minMaxLoc(matches)
             peaks.append((val,(174+x+needle.shape[1]//2,y-14+dy+needle.shape[0]//2)))
-        best.append(max(peaks))
+        if peaks:
+            best.append(max(peaks))
+    if not best:
+        return None
     score,pt=max(best)
     return pt if score>=threshold else None
 

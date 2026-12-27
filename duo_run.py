@@ -69,6 +69,8 @@ class Run:
         self.create_sent_at = -100
         self.join_attempts = 0
         self.last_join = -100
+        self.search_since = None
+        self.search_refreshes = 0
         self.owner_frame = None
         self.spawn_since = None
         self.start_sent_at = None
@@ -117,7 +119,9 @@ class Run:
                 return
         if not self.started:
             if scenes == ['room', 'list'] and self.vision.host_waiting(images[0]):
-                self.owner_frame = images[0]
+                self.owner_frame = images[0].copy()
+                if self.search_since is None:
+                    self.search_since = now
             # Only adopt an already-entered run at the recorded two-player starting point.
             spawn = None
             if self.vision.key == 'fruit':
@@ -143,6 +147,8 @@ class Run:
                     self.host_created = self.public_confirmed = self.join_selected = False
                     self.join_attempts = 0
                     self.last_join = -100
+                    self.search_since = None
+                    self.search_refreshes = 0
                     self.start_attempts = 0
                     self.partial_entry = False
                     self.owner_frame = None
@@ -404,6 +410,8 @@ class Run:
                     return Action('打开房间列表',(82,140))
                 if (sc == 'list' and scenes[0] == 'room' and
                     v.host_waiting(images[0])):
+                    if v.room_title_conflict(images[0]):
+                        raise ValueError('主号房间副本名称与任务冲突，禁止加入')
                     if now-self.last_join < 4:
                         return None
                     row = v.room_row(im,images[0])
@@ -411,6 +419,8 @@ class Run:
                         if self.join_attempts >= 3:
                             raise ValueError('已核对房主并尝试加入三次，副号仍在房间列表。')
                         return Action('加入主号公开房',row)
+                    if self.search_refreshes>=8 or (self.search_since is not None and now-self.search_since>=45):
+                        raise ValueError('房间搜索超时：未确认唯一的主号公开房，请核对频道及房间列表')
                     if now-r.since>5:
                         return Action('刷新房间列表',(220,402))
             if (i==0 and scenes==['room','room'] and self.join_selected
@@ -419,9 +429,12 @@ class Run:
                 and v.find(im,'empty4') and v.find(images[1],'empty4')
                 and (matching_rosters(images) or
                      self.owner_frame is not None and matching_rosters(images, self.owner_frame))):
+                if any(v.room_title_conflict(frame) for frame in images):
+                    raise ValueError('房间副本名称与当前任务冲突，禁止开始挑战')
                 if self.start_attempts >= 3:
                     raise ValueError('三次开始挑战后仍未确认双端入场')
-                return Action('双号到齐，开始挑战',(462,367))
+                button=v.find(im,'host_start_label')
+                return Action('双号到齐，开始挑战',button) if button else None
             return None
         if sc=='idle' and r.entered:
             return Action('解除游戏省电模式',(380,225))
@@ -446,6 +459,8 @@ class Run:
             self.join_selected = False
             self.join_attempts = 0
             self.last_join = -100
+            self.search_since = None
+            self.search_refreshes = 0
             self.owner_frame = None
             self.start_attempts = 0
             self.partial_entry = False
@@ -455,6 +470,8 @@ class Run:
             self.join_selected=True
             self.join_attempts+=1
             self.last_join=now
+        elif key=='刷新房间列表':
+            self.search_refreshes+=1
         elif key=='确认创建公开房':
             self.public_confirmed=True
             self.create_sent_at=now

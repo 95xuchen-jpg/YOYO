@@ -130,6 +130,15 @@ class Vision:
         return all(self.find(im, control) for control in
                    ('owner_badge', 'host_start_label', 'emptyrow'))
 
+    def room_title_conflict(self, im):
+        # Four recorded profiles have a room-title template. For the remaining
+        # profiles the matched public-list row and both rosters are the evidence.
+        selected=self.key+'_roomname'
+        if selected in self.patterns and self.find(im,selected,threshold=.86):
+            return False
+        return any(name!=selected and name.endswith('_roomname') and
+                   self.find(im,name,threshold=.88) for name in self.patterns)
+
     def room_row(self, im, host):
         matches = []
         for y in (134, 173, 212, 252, 291, 330, 369):
