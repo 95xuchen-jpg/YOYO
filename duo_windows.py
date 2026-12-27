@@ -211,6 +211,9 @@ def play(dungeons, rounds, windows, stop, emit):
             try:
                 result=drive(run,capture,send,stopped,stop.wait,log)
             except Exception as exc:
+                if isinstance(exc, InterruptedError) and stopped():
+                    log(-1,'用户停止，保留本轮未完成状态',0)
+                    return 'stopped'
                 log(-1,'停止：'+str(exc),0)
                 # Save only the last already-captured game frames locally; never
                 # issue new game input or upload screenshots during recovery.
@@ -225,20 +228,44 @@ def play(dungeons, rounds, windows, stop, emit):
                 raise
             log(-1,result,0)
             return result
+        def report(event):
+            out.write(json.dumps(dict(time=time.strftime('%H:%M:%S'), role=-1,
+                                      event='queue_status', **event),ensure_ascii=False)+'\n')
+            if event['state'] in ('complete','stopped','failed','incomplete'):
+                emit(f"队列统计：已完成 {event['completed']}/{event['total']}，"
+                     f"剩余或未确认 {event['remaining']} · {event['state']}")
         dungeon=''
-        return run_queue(dungeons,rounds,run_one,stopped)
+        return run_queue(dungeons,rounds,run_one,stopped,report=report)
 
 
-def run_queue(dungeons,rounds,run_one,stopped):
+def run_queue(dungeons,rounds,run_one,stopped,*,report=None):
     if not dungeons or rounds<1:raise ValueError('请选择副本并填写正整数轮数')
     order=tuple(dungeons)*rounds
+    completed = 0
+    def record(state,index=0,name='',reason=''):
+        if report is not None:
+            report(dict(state=state,index=index,dungeon=name,completed=completed,
+                        total=len(order),remaining=len(order)-completed,reason=reason))
+    record('started')
     for index,name in enumerate(order,1):
-        if stopped():return 'stopped'
+        if stopped():
+            record('stopped',index,name,'未开始该项')
+            return 'stopped'
+        record('item_started',index,name)
         try:
             result=run_one(name,index,len(order))
         except Exception as exc:
+            if isinstance(exc, InterruptedError) and stopped():
+                record('stopped',index,name,'当前项未确认完成')
+                return 'stopped'
+            record('failed',index,name,str(exc))
             raise ValueError(f'队列 {index}/{len(order)} · {name} 已停止：{exc}') from exc
-        if result!='both_returned_after_settlement':return 'stopped'
+        if result!='both_returned_after_settlement':
+            record('stopped' if result=='stopped' else 'incomplete',index,name,str(result))
+            return 'stopped'
+        completed += 1
+        record('item_complete',index,name)
+    record('complete')
     return 'queue_complete'
 
 
