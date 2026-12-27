@@ -53,4 +53,6 @@ class FilmRouteTests(unittest.TestCase):
         ctl.host_created=True
         self.assertIsNone(ctl.propose(1,self.pair,['room','list'],1))
         ctl.public_confirmed=True
+        self.assertIsNone(ctl.propose(1,self.pair,['room','list'],1))
+        ctl.vision.host_waiting=Mock(return_value=True)
         self.assertEqual(ctl.propose(1,self.pair,['room','list'],1).name,'加入主号公开房')

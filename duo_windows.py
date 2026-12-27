@@ -149,8 +149,9 @@ def play(dungeons, rounds, windows, stop, emit):
                                       step=step,dungeon=dungeon),ensure_ascii=False)+'\n')
             emit(event if i<0 else f'{dungeon} · {"主号" if i==0 else "副号"} · {event} · 路线 {step}')
         captured = None
+        last_images = None
         def capture():
-            nonlocal captured
+            nonlocal captured, last_images
             deadline = time.monotonic()+15
             notice = ''
             arranged = False
@@ -169,6 +170,7 @@ def play(dungeons, rounds, windows, stop, emit):
                             x, y = r.x-left, r.y-top
                             images.append(cv2.resize(frame[y:y+r.height, x:x+r.width], (800,448),
                                                      interpolation=cv2.INTER_AREA))
+                        last_images = images
                         return images
                     reason = '窗口位置正在变化'
                 captured = None
@@ -201,14 +203,25 @@ def play(dungeons, rounds, windows, stop, emit):
                 return
             click_client(p,w,rect,action.point)
         def run_one(name,index,total):
-            nonlocal dungeon
+            nonlocal dungeon, last_images
             dungeon=name
+            last_images = None
             run=Run(name)
             log(-1,f'开始队列 {index}/{total} · {name}',0)
             try:
                 result=drive(run,capture,send,stopped,stop.wait,log)
             except Exception as exc:
                 log(-1,'停止：'+str(exc),0)
+                # Save only the last already-captured game frames locally; never
+                # issue new game input or upload screenshots during recovery.
+                if not isinstance(exc, InterruptedError) and last_images is not None:
+                    for role, im in enumerate(last_images):
+                        try:
+                            evidence = path.with_name(f'{path.stem}-{index}-role{role}.png')
+                            evidence.write_bytes(cv2.imencode('.png', im)[1].tobytes())
+                            log(-1, '故障现场（本地）：'+str(evidence),0)
+                        except Exception as save_error:
+                            log(-1, '故障截图保存失败：'+str(save_error),0)
                 raise
             log(-1,result,0)
             return result

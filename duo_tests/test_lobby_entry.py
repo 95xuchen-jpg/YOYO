@@ -23,6 +23,8 @@ class LobbyEntryTests(unittest.TestCase):
         for i in (0, 1):
             self.assertIsNone(self.run.propose(i, self.frames, ['field', 'room'], 4))
         self.run.observe(self.frames, ['field', 'field'], 5)
+        self.assertFalse(self.run.started)
+        self.run.observe(self.frames, ['field', 'field'], 5.5)
         self.assertTrue(self.run.started)
         self.assertTrue(all(r.entered for r in self.run.roles))
 
@@ -64,3 +66,20 @@ class LobbyEntryTests(unittest.TestCase):
             self.run.start_attempts = 3
             with self.assertRaisesRegex(ValueError, '三次开始挑战'):
                 self.run.propose(0, self.frames, ['room', 'room'], 10)
+
+    def test_transient_double_entry_does_not_unlock_routing(self):
+        self.click_start()
+        self.run.observe(self.frames, ['field', 'field'], 3)
+        self.run.observe(self.frames, ['field', 'unknown'], 3.2)
+        self.run.observe(self.frames, ['field', 'field'], 4)
+        self.assertFalse(self.run.started)
+        self.run.observe(self.frames, ['field', 'field'], 4.5)
+        self.assertTrue(self.run.started)
+
+    def test_reward_without_visible_button_never_clicks(self):
+        self.run.started = True
+        self.run.roles[0].entered = self.run.roles[0].settled = True
+        self.run.vision.find = Mock(return_value=None)
+        self.assertIsNone(self.run.propose(0, self.frames, ['settle', 'battle'], 5))
+        self.run.vision.find = Mock(return_value=(600, 330))
+        self.assertEqual(self.run.propose(0, self.frames, ['settle', 'battle'], 5).point, (600, 330))

@@ -74,6 +74,7 @@ class Run:
         self.start_sent_at = None
         self.start_attempts = 0
         self.partial_entry = False
+        self.both_inside_since = None
         self.slime_boss = False
         self.invited = self.accepted = self.in_party = self.kills_done = False
 
@@ -95,9 +96,18 @@ class Run:
             inside = [sc in ('field', 'map', 'battle') for sc in scenes]
             self.partial_entry = self.partial_entry or any(inside)
             elapsed = now-self.start_sent_at
+            if not all(inside):
+                self.both_inside_since = None
             if all(inside):
-                self.started = True
-                self.start_sent_at = None
+                if self.both_inside_since is None:
+                    self.both_inside_since = now
+                if now-self.both_inside_since >= .35:
+                    self.started = True
+                    self.start_sent_at = None
+                elif elapsed < 25:
+                    return
+                else:
+                    raise ValueError('双端入场画面尚未稳定')
             elif elapsed >= 25:
                 raise ValueError(f'开始挑战后双端入场未确认：主号 {scenes[0]}，副号 {scenes[1]}')
             elif elapsed >= 8 and scenes == ['room', 'room'] and not self.partial_entry:
@@ -393,7 +403,7 @@ class Run:
                 if sc == 'catalog':
                     return Action('打开房间列表',(82,140))
                 if (sc == 'list' and scenes[0] == 'room' and
-                    (self.public_confirmed or v.host_waiting(images[0]))):
+                    v.host_waiting(images[0])):
                     if now-self.last_join < 4:
                         return None
                     row = v.room_row(im,images[0])
@@ -416,7 +426,9 @@ class Run:
         if sc=='idle' and r.entered:
             return Action('解除游戏省电模式',(380,225))
         if sc=='settle' and r.settled:
-            return Action('前往领奖', v.find(im,'reward') or (v.find(im,'reward_alt',threshold=.65) if v.trail else None) or (586,337))
+            button = v.find(im,'reward') or (v.find(im,'reward_alt',threshold=.65) if v.trail else None)
+            # Never click a fixed fallback point on an unverified reward screen.
+            return Action('前往领奖', button) if button else None
         if sc=='dialog' and r.entered:
             return Action('继续副本对话',v.find(im,'skip'))
         if (v.key == 'clip7' and sc == 'field' and v.find(im, 'team_invite_text') and
@@ -452,6 +464,7 @@ class Run:
             self.start_sent_at = now
             self.start_attempts += 1
             self.partial_entry = False
+            self.both_inside_since = None
         elif key=='邀请已绑定的副号':
             self.invited=True
             self.invite_attempts+=1
@@ -526,7 +539,9 @@ def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.m
                 if now-last_progress[i] > (360 if scenes[i]=='battle' else 85):
                     raise ValueError(f'{"主号" if i==0 else "副号"}长时间未推进：{scenes[i]}，路线第 {r.index+1} 段')
         if all(r.returned for r in run.roles):
-            return 'both_returned_after_settlement'
+            if all(sc in ('port','beach','north_south') for sc in scenes):
+                return 'both_returned_after_settlement'
+            raise ValueError('双端结算后未同时处于安全起始地图，停止切换副本')
         for i in (turn,1-turn):
             r=run.roles[i]
             action,step=unpack(run.propose(i,images,scenes,now))
