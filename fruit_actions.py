@@ -29,7 +29,7 @@ def distance(a, b):
     return sum(ImageStat.Stat(ImageChops.difference(a,b)).mean) / 3
 
 
-def click_client(provider, window, rect, point):
+def click_client(provider, window, rect, point, *, before_send=None):
     if provider.identity(window.hwnd) != window or provider.client_rect(window.hwnd) != rect:
         raise ValueError('窗口变化')
     x = round(point[0]*rect.width/800)
@@ -56,8 +56,13 @@ def click_client(provider, window, rect, point):
     events[0].mouse.flags=0x0002
     events[1].mouse.flags=0x0004
     user.SendInput.argtypes=[wintypes.UINT,ctypes.POINTER(Input),ctypes.c_int]
-    if user.SendInput(2,events,ctypes.sizeof(Input))!=2:
-        raise ValueError('系统未接受点击')
+    if before_send is not None:
+        before_send()
+    count=user.SendInput(2,events,ctypes.sizeof(Input))
+    if count!=2:
+        if count==1:
+            user.SendInput(1,ctypes.byref(events[1]),ctypes.sizeof(Input))
+        raise ValueError('系统未接受完整点击')
 
 
 def same_party(main, guest):

@@ -15,6 +15,7 @@ from mss import mss
 from duo_run import Run, drive
 from duo_vision import DUNGEONS
 from duo_geometry import supported_shape, resolve_viewport, normalize
+from duo_input_guard import require_input_context
 from fruit_actions import click_client
 from windows_provider import WindowsClientProvider
 
@@ -103,7 +104,10 @@ def focus_for_input(provider, window, rect, stopped):
         ok = user.SendMessageTimeoutW(window.hwnd, 0x84, 0, pt, 2, 150, ctypes.byref(hit))
         if not ok or hit.value != 2 or stopped():
             raise ValueError('未能激活游戏窗口，请使用带标题栏的窗口模式。')
-        click_client(provider, window, rect, (400, -12*448/rect.height))
+        def caption_guard():
+            if stopped():
+                raise InterruptedError('本轮已停止')
+        click_client(provider, window, rect, (400, -12*448/rect.height),before_send=caption_guard)
         time.sleep(.1)
         if user.GetForegroundWindow() != window.hwnd:
             raise ValueError('游戏窗口未取得前台焦点，请检查是否有弹窗。')
@@ -137,9 +141,10 @@ def play(dungeons, rounds, windows, stop, emit):
                 return None, label+'游戏窗口已最小化'
             if not supported_shape(rect.width,rect.height):
                 raise ValueError(label+'客户区尺寸或宽高比不受支持（建议16:9）')
-            if not p.visible_dpi(w.hwnd, rect):
+            dpi = p.visible_dpi(w.hwnd, rect)
+            if not dpi:
                 return None, label+'游戏画面被遮挡或未完整显示'
-            result.append(rect)
+            result.append((rect,dpi))
         return result, ''
 
     folder=Path.home()/'YOYO_Logs'
@@ -153,21 +158,24 @@ def play(dungeons, rounds, windows, stop, emit):
             emit(event if i<0 else f'{dungeon} · {"主号" if i==0 else "副号"} · {event} · 路线 {step}')
         captured = None
         viewports = None
+        last_layout = None
         last_images = None
         def capture():
-            nonlocal captured, viewports, last_images
+            nonlocal captured, viewports, last_images, last_layout
             deadline = time.monotonic()+15
             notice = ''
             arranged = False
             while not stopped():
                 rects, reason = layout()
                 if rects:
+                    snapshot = rects
+                    rects = [r for r,dpi in snapshot]
                     left, top = min(r.x for r in rects), min(r.y for r in rects)
                     box = dict(left=left, top=top,
                                width=max(r.x+r.width for r in rects)-left,
                                height=max(r.y+r.height for r in rects)-top)
                     frame = np.asarray(desktop.grab(box))[:,:,:3]
-                    if layout()[0] == rects:
+                    if layout()[0] == snapshot:
                         images, views = [], []
                         for i,r in enumerate(rects):
                             x, y = r.x-left, r.y-top
@@ -178,7 +186,12 @@ def play(dungeons, rounds, windows, stop, emit):
                                 raise ValueError(('主号' if i==0 else '副号')+'：'+str(exc)) from exc
                             views.append(view)
                             images.append(normalize(crop,view))
-                        captured, viewports = rects, views
+                        signature = tuple((r.width,r.height,dpi,v) for (r,dpi),v in zip(snapshot,views))
+                        if signature != last_layout:
+                            for i,((r,dpi),v) in enumerate(zip(snapshot,views)):
+                                log(i,f'客户区 {r.width}×{r.height} · DPI {dpi} · 有效区 {v.width}×{v.height} +({v.x},{v.y})',0)
+                            last_layout = signature
+                        captured, viewports = snapshot, views
                         last_images = images
                         return images
                     reason = '窗口位置正在变化'
@@ -200,17 +213,21 @@ def play(dungeons, rounds, windows, stop, emit):
                 raise InterruptedError('本轮已停止')
             if not captured or not viewports or layout()[0] != captured:
                 return False
-            w, rect = windows[i], captured[i]
+            w, (rect,dpi) = windows[i], captured[i]
             if not focus_for_input(p,w,rect,stopped):
                 return False
+            def guard():
+                require_input_context(stopped=stopped, expected=captured,
+                                      observed=lambda:layout()[0], hwnd=w.hwnd,
+                                      foreground=user.GetForegroundWindow)
+            guard()
             def check_swipe():
-                if layout()[0] != captured:
-                    raise ValueError('拖动期间窗口发生变化，请重新开始。')
+                guard()
             swipes={'解除游戏省电模式':(322,492,224),'向后翻副本目录':(613,261,268),'向前翻副本目录':(240,592,268)}
             if action.name in swipes:
                 swipe(user,w,rect,check_swipe,stopped,*swipes[action.name],viewport=viewports[i])
                 return
-            click_client(p,w,rect,viewports[i].client_normalized(action.point,rect))
+            click_client(p,w,rect,viewports[i].client_normalized(action.point,rect),before_send=guard)
         def run_one(name,index,total):
             nonlocal dungeon, last_images
             dungeon=name
@@ -299,6 +316,8 @@ def swipe(user,window,rect,check,stopped,start,end,y,*,viewport=None):
         if user.WindowFromPoint(point)!=window.hwnd or not user.SetCursorPos(point.x,point.y):
             raise ValueError('目标位置被遮挡或窗口已变化')
     move(start)
+    check()
+    if stopped():raise InterruptedError('队列已停止')
     user.mouse_event(0x0002,0,0,0,0)
     try:
         for step in range(1,27):
