@@ -1,16 +1,27 @@
 """Decode the fixed-size coordinate display after the game window is normalized."""
 import json
+from collections import OrderedDict
+from functools import lru_cache
+from duo_cache import load_json
 from pathlib import Path
 
 import cv2
 import numpy as np
 
 
+@lru_cache(maxsize=1)
+def digit_bank():
+    glyphs=load_json(Path(__file__).with_name('duo_trails')/'digits.json')
+    bank=tuple(Coordinates.normalized(np.array(glyphs[c],np.float32).reshape(-1,60)) for c in '0123456789(,)')
+    for item in bank:
+        item.setflags(write=False)
+    return bank
+
+
 class Coordinates:
     def __init__(self):
-        glyphs = json.loads((Path(__file__).with_name('duo_trails')/'digits.json').read_text())
-        self.bank = [np.array(glyphs[c], np.float32).reshape(-1,60) for c in '0123456789(,)']
-        self.bank = [self.normalized(b) for b in self.bank]
+        self.bank = list(digit_bank())
+        self.recent = OrderedDict()
 
     @staticmethod
     def normalized(rows):
@@ -20,6 +31,17 @@ class Coordinates:
     def read(self, im, big):
         x0,y0 = (561,341) if big else (681,104)
         crop = cv2.cvtColor(im[y0:y0+19,x0:x0+85],cv2.COLOR_BGR2GRAY)
+        key=(bool(big),crop.tobytes())
+        if key in self.recent:
+            self.recent.move_to_end(key)
+            return self.recent[key]
+        result=self.decode_crop(crop)
+        self.recent[key]=result
+        if len(self.recent)>8:
+            self.recent.popitem(last=False)
+        return result
+
+    def decode_crop(self,crop):
         cells = np.lib.stride_tricks.sliding_window_view(crop,(10,6))
         h,w = cells.shape[:2]
         rows = self.normalized(cells.reshape(-1,60).astype(np.float32))

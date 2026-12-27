@@ -1,5 +1,7 @@
 """Identify controls and localize the expanded map against filmed terrain outlines."""
 from collections import Counter
+from copy import deepcopy
+from duo_cache import load_json, decode_template
 from dataclasses import dataclass
 import base64
 import json
@@ -89,29 +91,29 @@ def map_origin(atlas, image):
 
 class Vision:
     def __init__(self, dungeon):
-        data = json.loads(Path(__file__).with_name('duo_profiles.json').read_text(encoding='utf8'))
+        data = dict(load_json(Path(__file__).with_name('duo_profiles.json')))
         self.key = DUNGEONS[dungeon]
         routes,paths=data.pop('routes'),data.pop('paths')
         self.trail=Trail(self.key) if self.key in NAMES.values() else None
-        self.route=self.trail.routes if self.trail else routes[self.key]
-        self.path=paths.get(self.key,[])
+        self.route=self.trail.routes if self.trail else deepcopy(routes[self.key])
+        self.path=deepcopy(paths.get(self.key,[]))
         if not self.trail:
             party_file = Path(__file__).with_name('duo_trails')/'party.json'
-            self.map_flag = np.asarray(json.loads(party_file.read_text())['flag'], bool)
+            self.map_flag = np.asarray(load_json(party_file)['flag'], bool)
         if self.trail:
             data.update(self.trail.profile['patterns'])
             data.update(self.trail.party['patterns'])
-        data.update(json.loads((Path(__file__).with_name('duo_trails')/'public_lobby.json').read_text()))
-        data.update(json.loads((Path(__file__).with_name('duo_trails')/'instance_ui.json').read_text()))
-        data.update(json.loads((Path(__file__).with_name('duo_trails')/'battle_ui.json').read_text()))
-        data.update(json.loads((Path(__file__).with_name('duo_trails')/'catalog_captions.json').read_text()))
+        data.update(load_json(Path(__file__).with_name('duo_trails')/'public_lobby.json'))
+        data.update(load_json(Path(__file__).with_name('duo_trails')/'instance_ui.json'))
+        data.update(load_json(Path(__file__).with_name('duo_trails')/'battle_ui.json'))
+        data.update(load_json(Path(__file__).with_name('duo_trails')/'catalog_captions.json'))
         self.coords = self.trail.ocr if self.trail else Coordinates()
         self.patterns = {}
         for name, (box, encoded) in data.items():
             if name.endswith('_atlas') and name != self.key + '_atlas':
                 continue
             flags = cv2.IMREAD_COLOR if box else cv2.IMREAD_GRAYSCALE
-            self.patterns[name] = box, cv2.imdecode(np.frombuffer(base64.b64decode(encoded), np.uint8), flags)
+            self.patterns[name] = tuple(box) if box else box, decode_template(encoded,flags)
         self.atlas = None if self.trail else self.patterns[self.key+'_atlas'][1]
 
     def find(self, im, name, region=None, threshold=.81):

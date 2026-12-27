@@ -1,5 +1,7 @@
 """Route data and visual navigation for the six split-volume recordings."""
 import json
+from copy import deepcopy
+from duo_cache import load_json
 from math import hypot
 from pathlib import Path
 
@@ -38,8 +40,8 @@ def arrow(im, flag):
 
 class Trail:
     def __init__(self,key):
-        self.profile=json.loads((ROOT/(key+'.json')).read_text(encoding='utf8'))
-        self.party=json.loads((ROOT/'party.json').read_text(encoding='utf8'))
+        self.profile=deepcopy(load_json(ROOT/(key+'.json')))
+        self.party=deepcopy(load_json(ROOT/'party.json'))
         self.ocr=Coordinates()
         self.flag=np.asarray(self.party['flag'],bool)
         self.routes=self.profile['routes']

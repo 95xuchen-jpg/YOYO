@@ -553,6 +553,10 @@ def unpack(proposal):
     return proposal if isinstance(proposal,tuple) else (proposal,None)
 
 
+def poll_interval(scenes):
+    return .25 if scenes==['battle','battle'] else .12
+
+
 def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.monotonic):
     if duration is None:duration=1850 if run.vision.key in ('dark','ghost') else 1250
     started=clock()
@@ -646,5 +650,5 @@ def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.m
             log(i,event,r.index+1)
             turn=1-i
             break
-        wait(.12)
+        wait(poll_interval(scenes))
     return 'stopped'
