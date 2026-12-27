@@ -57,6 +57,10 @@ class Role:
         self.move_to(self.index+1)
 
 
+class EntryUnavailable(ValueError):
+    """Visible selected detail has no verified create button."""
+
+
 class Run:
     def __init__(self, dungeon):
         self.vision = Vision(dungeon)
@@ -417,7 +421,7 @@ class Run:
                 return Action('打开副本资讯',(83,99))
             if i==0 and sc=='other_detail' and not self.host_created and now-r.since>=2:
                 if v.find(im,v.key+'_detailname'):
-                    raise ValueError('所选副本的创建按钮不可用，请检查入场次数和条件。')
+                    raise EntryUnavailable('所选副本的创建按钮不可用，请检查入场次数和条件。')
                 close=v.find(im,'detail_close')
                 return Action('返回副本目录',close) if close else None
             if i==0 and sc=='catalog' and not self.host_created:

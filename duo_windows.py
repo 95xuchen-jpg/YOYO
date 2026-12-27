@@ -12,7 +12,8 @@ import cv2
 import numpy as np
 from mss import mss
 
-from duo_run import Run, drive
+from duo_run import Run, drive, EntryUnavailable
+from duo_checkpoint import QueueCheckpoint, safe_preentry_skip
 from duo_vision import DUNGEONS
 from duo_geometry import supported_shape, resolve_viewport, normalize, ViewportUnconfirmed
 from duo_input_guard import require_input_context, retry_before_input
@@ -246,6 +247,11 @@ def play(dungeons, rounds, windows, stop, emit):
                 if isinstance(exc, InterruptedError) and stopped():
                     log(-1,'用户停止，保留本轮未完成状态',0)
                     return 'stopped'
+                if isinstance(exc,EntryUnavailable) and not stopped() and last_images is not None:
+                    scenes=[run.vision.scene(im) for im in last_images]
+                    if safe_preentry_skip(run,scenes):
+                        log(-1,'安全跳过未入场副本：'+str(exc),0)
+                        return 'skipped_unavailable'
                 log(-1,'停止：'+str(exc),0)
                 # Save only the last already-captured game frames locally; never
                 # issue new game input or upload screenshots during recovery.
@@ -263,12 +269,17 @@ def play(dungeons, rounds, windows, stop, emit):
                     log(i,'水果剧团礼盒回执：'+evidence.status,0)
             log(-1,result,0)
             return result
+        checkpoint=QueueCheckpoint(path.with_suffix('.checkpoint.json'))
         def report(event):
             out.write(json.dumps(dict(time=time.strftime('%H:%M:%S'), role=-1,
                                       event='queue_status', **event),ensure_ascii=False)+'\n')
-            if event['state'] in ('complete','stopped','failed','incomplete'):
+            try:
+                checkpoint.record(event)
+            except OSError as exc:
+                log(-1,'检查点写入失败，JSONL日志仍保留：'+str(exc),0)
+            if event['state'] in ('complete','finished_with_skips','stopped','failed','incomplete'):
                 emit(f"队列统计：已完成 {event['completed']}/{event['total']}，"
-                     f"剩余或未确认 {event['remaining']} · {event['state']}")
+                     f"跳过 {event['skipped']}，未处理或未确认 {event['pending']} · {event['state']}")
         dungeon=''
         return run_queue(dungeons,rounds,run_one,stopped,report=report)
 
@@ -286,11 +297,14 @@ def validated_order(dungeons, rounds):
 
 def run_queue(dungeons,rounds,run_one,stopped,*,report=None):
     order=validated_order(dungeons,rounds)
-    completed = 0
+    completed = skipped = 0
     def record(state,index=0,name='',reason=''):
         if report is not None:
-            report(dict(state=state,index=index,dungeon=name,completed=completed,
-                        total=len(order),remaining=len(order)-completed,reason=reason))
+            event=dict(state=state,index=index,dungeon=name,completed=completed,skipped=skipped,
+                       total=len(order),remaining=len(order)-completed,pending=len(order)-completed-skipped,reason=reason)
+            if state=='started':
+                event['plan']=list(order)
+            report(event)
     record('started')
     for index,name in enumerate(order,1):
         if stopped():
@@ -305,13 +319,17 @@ def run_queue(dungeons,rounds,run_one,stopped,*,report=None):
                 return 'stopped'
             record('failed',index,name,str(exc))
             raise ValueError(f'队列 {index}/{len(order)} · {name} 已停止：{exc}') from exc
+        if result=='skipped_unavailable':
+            skipped+=1
+            record('item_skipped',index,name,'创建按钮不可用且未发出入场操作')
+            continue
         if result!='both_returned_after_settlement':
             record('stopped' if result=='stopped' else 'incomplete',index,name,str(result))
             return 'stopped'
         completed += 1
         record('item_complete',index,name)
-    record('complete')
-    return 'queue_complete'
+    record('finished_with_skips' if skipped else 'complete')
+    return 'queue_finished_with_skips' if skipped else 'queue_complete'
 
 
 def swipe(user,window,rect,check,stopped,start,end,y,*,viewport=None):
@@ -405,7 +423,7 @@ def gui():
         try:
             time.sleep(.65)
             result=play(names,count,windows_pair,stop,lambda s:messages.put((False,s)))
-            final=f'队列完成，共 {len(names)*count} 场，两个账号均已结算回港。' if result=='queue_complete' else '队列已停止。'
+            final=f'队列完成，共 {len(names)*count} 场，两个账号均已结算回港。' if result=='queue_complete' else ('队列结束，含未入场跳过项，请查阅日志。' if result=='queue_finished_with_skips' else '队列已停止。')
         except Exception as exc:
             final=str(exc)
         messages.put((True,final))
