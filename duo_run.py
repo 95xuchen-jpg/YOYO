@@ -71,6 +71,9 @@ class Run:
         self.last_join = -100
         self.owner_frame = None
         self.spawn_since = None
+        self.start_sent_at = None
+        self.start_attempts = 0
+        self.partial_entry = False
         self.slime_boss = False
         self.invited = self.accepted = self.in_party = self.kills_done = False
 
@@ -88,6 +91,20 @@ class Run:
         return atlas_world(v.key,goal)
 
     def observe(self, images, scenes, now):
+        if not self.started and self.start_sent_at is not None:
+            inside = [sc in ('field', 'map', 'battle') for sc in scenes]
+            self.partial_entry = self.partial_entry or any(inside)
+            elapsed = now-self.start_sent_at
+            if all(inside):
+                self.started = True
+                self.start_sent_at = None
+            elif elapsed >= 25:
+                raise ValueError(f'开始挑战后双端入场未确认：主号 {scenes[0]}，副号 {scenes[1]}')
+            elif elapsed >= 8 and scenes == ['room', 'room'] and not self.partial_entry:
+                # Only retry when both clients demonstrably remain in the lobby.
+                self.start_sent_at = None
+            else:
+                return
         if not self.started:
             if scenes == ['room', 'list'] and self.vision.host_waiting(images[0]):
                 self.owner_frame = images[0]
@@ -112,8 +129,12 @@ class Run:
         for i, (r, sc, im) in enumerate(zip(self.roles, scenes, images)):
             if i==0 and not self.started and sc in ('detail','other_detail','list','catalog','daily','port','beach','north_south'):
                 # A confirmation click may return to the previous page without making a room.
-                if self.host_created and now-max(r.since,self.create_sent_at)>=2.5:
-                    self.host_created = self.public_confirmed = False
+                if (self.host_created or self.owner_frame is not None or self.join_selected) and now-max(r.since,self.create_sent_at)>=2.5:
+                    self.host_created = self.public_confirmed = self.join_selected = False
+                    self.join_attempts = 0
+                    self.last_join = -100
+                    self.start_attempts = 0
+                    self.partial_entry = False
                     self.owner_frame = None
                     self.swipe_before = None
                     self.swipe_back = False
@@ -338,6 +359,8 @@ class Run:
         if r.returned:
             return None
         if not self.started:
+            if self.start_sent_at is not None:
+                return None
             if i == 0 and sc == 'detail' and not self.public_confirmed:
                 if now-self.create_sent_at<2.5:
                     return None
@@ -386,6 +409,8 @@ class Run:
                 and v.find(im,'empty4') and v.find(images[1],'empty4')
                 and (matching_rosters(images) or
                      self.owner_frame is not None and matching_rosters(images, self.owner_frame))):
+                if self.start_attempts >= 3:
+                    raise ValueError('三次开始挑战后仍未确认双端入场')
                 return Action('双号到齐，开始挑战',(462,367))
             return None
         if sc=='idle' and r.entered:
@@ -405,6 +430,12 @@ class Run:
         key=action.name
         if key=='创建房间':
             self.host_created=True
+            self.join_selected = False
+            self.join_attempts = 0
+            self.last_join = -100
+            self.owner_frame = None
+            self.start_attempts = 0
+            self.partial_entry = False
             self.create_attempts+=1
             self.create_sent_at=now
         elif key=='加入主号公开房':
@@ -417,7 +448,10 @@ class Run:
         elif key in ('向后翻副本目录','向前翻副本目录'):
             self.swipe_before=self.catalog_image
             self.swipe_back=key=='向前翻副本目录'
-        elif key=='双号到齐，开始挑战': self.started=True
+        elif key=='双号到齐，开始挑战':
+            self.start_sent_at = now
+            self.start_attempts += 1
+            self.partial_entry = False
         elif key=='邀请已绑定的副号':
             self.invited=True
             self.invite_attempts+=1
