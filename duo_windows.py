@@ -115,7 +115,7 @@ def focus_for_input(provider, window, rect, stopped):
     return False
 
 
-def play(dungeons, rounds, windows, stop, emit):
+def play(dungeons, rounds, windows, stop, emit, *, on_status=None):
     if len(windows)!=2 or len({w.hwnd for w in windows})!=2 or len({w.pid for w in windows})!=2:
         raise ValueError('请选择两个不同游戏进程的窗口')
     p=WindowsClientProvider()
@@ -277,6 +277,8 @@ def play(dungeons, rounds, windows, stop, emit):
                 checkpoint.record(event)
             except OSError as exc:
                 log(-1,'检查点写入失败，JSONL日志仍保留：'+str(exc),0)
+            if on_status is not None:
+                on_status(dict(event))
             if event['state'] in ('complete','finished_with_skips','stopped','failed','incomplete'):
                 emit(f"队列统计：已完成 {event['completed']}/{event['total']}，"
                      f"跳过 {event['skipped']}，未处理或未确认 {event['pending']} · {event['state']}")
@@ -355,110 +357,8 @@ def swipe(user,window,rect,check,stopped,start,end,y,*,viewport=None):
 
 
 def gui():
-    import queue
-    import tkinter as tk
-    from tkinter import messagebox,ttk
-    from dpi_awareness import enable_per_monitor_dpi
-    from duo_vision import DUNGEONS
-
-    enable_per_monitor_dpi()
-    root=tk.Tk()
-    root.title('YOYO · 双账号日常副本')
-    body=ttk.Frame(root,padding=15)
-    body.pack(fill='both',expand=True)
-    ttk.Label(body,text='可从北岛-南、新手海滩或曼谷港开始，请开启游戏内自动战斗。助手会建公开房，副号按房主名称加入。').grid(row=0,columnspan=3,sticky='w')
-    ttk.Label(body,text='运行期间保持两个游戏窗口并排可见。随时按 F8 停止。').grid(row=1,columnspan=3,sticky='w',pady=(0,10))
-    query=tk.StringVar(value='飘流')
-    ttk.Label(body,text='窗口标题包含').grid(row=2,column=0,sticky='w')
-    ttk.Entry(body,textvariable=query).grid(row=2,column=1,sticky='ew')
-    boxes=[]
-    for row,label in enumerate(('主号窗口','副号窗口'),3):
-        ttk.Label(body,text=label).grid(row=row,column=0,sticky='w')
-        box=ttk.Combobox(body,state='readonly',width=42)
-        box.grid(row=row,column=1,columnspan=2,sticky='ew',pady=3)
-        boxes.append(box)
-    selected=[]
-    choices_frame=ttk.LabelFrame(body,text='按勾选顺序进入副本',padding=6)
-    choices_frame.grid(row=5,columnspan=3,sticky='ew',pady=6)
-    queue_text=tk.StringVar()
-    def toggle(name,flag):
-        if flag.get():selected.append(name)
-        else:selected.remove(name)
-        queue_text.set(' → '.join(selected) or '请选择副本')
-    flags=[]
-    for n,name in enumerate(DUNGEONS):
-        flag=tk.BooleanVar(value=n==0)
-        flags.append(flag)
-        if n==0:toggle(name,flag)
-        ttk.Checkbutton(choices_frame,text=name,variable=flag,
-                        command=lambda name=name,f=flag:toggle(name,f)).grid(
-                            row=n//3,column=n%3,sticky='w',padx=6)
-    ttk.Label(body,textvariable=queue_text,wraplength=510).grid(row=6,columnspan=3,sticky='w')
-    rounds=tk.StringVar(value='1')
-    ttk.Label(body,text='队列轮数').grid(row=7,column=0,sticky='w')
-    ttk.Spinbox(body,from_=1,to=99,textvariable=rounds,width=6).grid(row=7,column=1,sticky='w')
-    windows={}
-    def refresh():
-        try:
-            provider=WindowsClientProvider()
-            windows.clear()
-            for w in provider.discover(query.get().strip()):
-                if provider.bind(w.hwnd)!=w: continue
-                r=provider.client_rect(w.hwnd)
-                if r and r.height>=300:
-                    windows[f'{w.title}  ({r.x}, {r.y})  #{w.hwnd}']=w
-            choices=list(windows)
-            for n,b in enumerate(boxes[:2]):
-                b.set('')
-                b.configure(values=choices)
-                if len(choices)==2:b.current(n)
-            if not choices:messagebox.showinfo('查找窗口','请填写游戏标题栏里实际显示的文字，再查找。')
-        except Exception as exc:messagebox.showerror('窗口',str(exc))
-    ttk.Button(body,text='查找窗口',command=refresh).grid(row=2,column=2)
-    status=tk.StringVar(value='等待选择窗口')
-    ttk.Label(body,textvariable=status,wraplength=560).grid(row=9,columnspan=3,sticky='w',pady=8)
-    stop=threading.Event()
-    messages=queue.Queue()
-    def worker(names,count,windows_pair):
-        try:
-            time.sleep(.65)
-            result=play(names,count,windows_pair,stop,lambda s:messages.put((False,s)))
-            final=f'队列完成，共 {len(names)*count} 场，两个账号均已结算回港。' if result=='queue_complete' else ('队列结束，含未入场跳过项，请查阅日志。' if result=='queue_finished_with_skips' else '队列已停止。')
-        except Exception as exc:
-            final=str(exc)
-        messages.put((True,final))
-    def poll():
-        while not messages.empty():
-            done,line=messages.get_nowait()
-            status.set(line)
-            if done:
-                root.deiconify()
-                run_button.configure(state='normal')
-                return
-        root.after(100,poll)
-    def start():
-        sel=[windows.get(b.get()) for b in boxes[:2]]
-        if not all(sel) or sel[0].pid==sel[1].pid:
-            messagebox.showinfo('双开窗口','请分别选择主号和副号。')
-            return
-        try:count=int(rounds.get())
-        except ValueError:count=0
-        if not selected or not 1<=count<=99:
-            messagebox.showinfo('副本队列','请至少选择一个副本，队列轮数可填 1 至 99。')
-            return
-        names=tuple(selected)
-        if not messagebox.askokcancel('运行队列',f'{" → ".join(names)}\n共 {count} 轮、{len(names)*count} 场。现在开始？'):
-            return
-        stop.clear()
-        run_button.configure(state='disabled')
-        root.iconify()
-        threading.Thread(target=worker,args=(names,count,sel),daemon=True).start()
-        root.after(100,poll)
-    run_button=ttk.Button(body,text='开始队列',command=start)
-    run_button.grid(row=8,column=1,sticky='ew',pady=8)
-    ttk.Button(body,text='停止（F8）',command=stop.set).grid(row=8,column=2)
-    root.protocol('WM_DELETE_WINDOW',lambda:(stop.set(),root.destroy()))
-    root.mainloop()
+    from duo_ui import launch
+    launch(play,WindowsClientProvider)
 
 
 if __name__=='__main__':
