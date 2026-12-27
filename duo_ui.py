@@ -9,7 +9,7 @@ from duo_ui_config import AUTHOR, PRODUCT, VERSION, load_config, save_config, mo
 from duo_vision import DUNGEONS
 
 
-def launch(play,Provider):
+def launch(play,Provider,*,smoke=False):
     import tkinter as tk
     from tkinter import ttk,messagebox
     from dpi_awareness import enable_per_monitor_dpi
@@ -258,5 +258,12 @@ def launch(play,Provider):
     stop_button.grid(row=2,column=2,padx=4,sticky='ew')
     ttk.Label(footer,text=f'作者：{AUTHOR}').grid(row=2,column=0,sticky='w')
     root.protocol('WM_DELETE_WINDOW',close)
+    if smoke:
+        root.withdraw()
+        root.update_idletasks()
+        assert len(selectors)==2 and len(flags)==10
+        assert AUTHOR in root.title()
+        root.destroy()
+        return
     root.after(100,poll)
     root.mainloop()

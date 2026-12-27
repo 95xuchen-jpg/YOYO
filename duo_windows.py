@@ -370,5 +370,8 @@ if __name__=='__main__':
             assert len(r.vision.route)==2 and all(r.vision.route) and not r.started
             assert r.vision.trail or r.vision.atlas.size
         assert len(DUNGEONS)==10
+    elif sys.argv[1:]==['--ui-self-test']:
+        from duo_ui import launch
+        launch(play,WindowsClientProvider,smoke=True)
     else:
         gui()
