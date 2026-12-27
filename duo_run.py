@@ -81,6 +81,8 @@ class Run:
         self.both_inside_since = None
         self.slime_boss = False
         self.invited = self.accepted = self.in_party = self.kills_done = False
+        self.counter_seen = [False,False]
+        self.party_seen_at = [None,None]
 
         self.accept_time = -100
         self.invite_time = -100
@@ -182,15 +184,15 @@ class Run:
                         r.routed = direct
                         r.walk_failures = 0
             if tr and self.started and r.entered:
-                if tr.counter is not None and not self.kills_done and sc in ('field','map','battle'):
-                    self.kills_done=bool(self.vision.find(im,'quest_finished',threshold=.82) or
+                if tr.counter is not None and not self.counter_seen[i] and sc in ('field','map','battle'):
+                    self.counter_seen[i]=bool(self.vision.find(im,'quest_finished',threshold=.82) or
                         self.vision.find(im,'quest_heading',threshold=.72) and tr.counter_state(im)=='complete')
-                if self.accepted and tr.party_at and party_visible(im):
-                    self.in_party=True
+                if self.accepted and tr.party_at is not None and sc in ('field','map','party_panel') and party_visible(im):
+                    self.party_seen_at[i]=now
                 if sc in ('field','map') and r.index<len(tr.routes[i]):
                     gx,gy,kind,_=tr.routes[i][r.index]
                     pos=r.position
-                    if pos:r.close_to_goal=kind!='walk' and dist(pos,(gx,gy))<=330
+                    r.close_to_goal=bool(pos is not None and kind!='walk' and dist(pos,(gx,gy))<=330)
             heading_to_target = (r.walk_goal is not None and r.index < len(self.vision.route[i]) and
                                  r.walk_goal == tuple(self.vision.route[i][r.index]))
             # A battle far from the intended Fruit encounter is not proof that
@@ -206,6 +208,8 @@ class Run:
                 self.reward_evidence[i].observe(im,sc,now)
             if self.started and r.entered and sc == 'settle':
                 r.settled = True
+                if tr and tr.counter is not None:
+                    self.counter_seen[i]=True
             if r.settled and sc in ('port', 'beach', 'north_south'):
                 r.returned = True
             if (self.vision.key == 'clip7' and r.entered and not self.slime_boss
@@ -213,6 +217,11 @@ class Run:
                 self.slime_boss = True
                 for player in self.roles:
                     player.move_to(2)
+        tr=self.vision.trail
+        if tr and tr.counter is not None and all(self.counter_seen):
+            self.kills_done=True
+        if tr and tr.party_at is not None and self.accepted and all(t is not None and now-t<=3 for t in self.party_seen_at):
+            self.in_party=True
 
     def party_ready(self):
         at=self.vision.trail.party_at
@@ -328,6 +337,8 @@ class Run:
         if tr.patrol and not self.kills_done:
             lo,hi=tr.patrol[i]
             if r.index>=hi:
+                if self.counter_seen[i]:
+                    return None
                 # A hidden quest tracker cannot confirm that the kill gate has opened.
                 if tr.counter_state(im) is None and v.find(im,'party_open'):
                     return Action('查看过关条件',(20,163))
@@ -498,6 +509,7 @@ class Run:
         elif key=='接受主号邀请':
             self.accepted=True
             self.accept_time=now
+            self.party_seen_at=[None,None]
         elif key=='已到路线坐标': r.advance()
         elif key=='重复清怪巡逻':
             r.move_to(intermediate)
@@ -570,7 +582,9 @@ def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.m
             waiting=(scenes[i] in ('field','map','party_panel') and run.vision.trail
                 and r.entered and (i==1 and run.in_party or
                 run.vision.trail.party_at and not run.in_party and
-                r.index>=run.vision.trail.party_at[i] and not run.party_ready()))
+                r.index>=run.vision.trail.party_at[i] and not run.party_ready()
+                or run.vision.trail.patrol and not run.kills_done and run.counter_seen[i]
+                and r.index>=run.vision.trail.patrol[i][1]))
             if not waiting and not r.returned:
                 route_done = r.entered and r.index>=len(run.vision.route[i])
                 limit = 360 if scenes[i]=='battle' else 120 if route_done else 85
