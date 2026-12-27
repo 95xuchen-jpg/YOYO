@@ -9,6 +9,10 @@ RATIO = 16/9
 TOL = .055
 
 
+class ViewportUnconfirmed(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class Viewport:
     x: int
@@ -50,10 +54,10 @@ def resolve_viewport(image):
     top=(h-vh)//2
     bottom=top+vh
     if top<8 or not dark_bar(image[:top]) or not dark_bar(image[bottom:]):
-        raise ValueError('非16:9客户区未确认对称黑边，拒绝自动点击')
+        raise ViewportUnconfirmed('非16:9客户区未确认对称黑边，拒绝自动点击')
     band=max(4,min(12,vh//20))
     if dark_bar(image[top:top+band]) or dark_bar(image[bottom-band:bottom]) or float(np.std(image[top:bottom]))<12:
-        raise ValueError('非16:9客户区有效画面边界不明确')
+        raise ViewportUnconfirmed('非16:9客户区有效画面边界不明确')
     return Viewport(0,top,w,vh)
 
 

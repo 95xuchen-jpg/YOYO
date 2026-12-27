@@ -58,6 +58,10 @@ def click_client(provider, window, rect, point, *, before_send=None):
     user.SendInput.argtypes=[wintypes.UINT,ctypes.POINTER(Input),ctypes.c_int]
     if before_send is not None:
         before_send()
+        if (not user.GetCursorPos(ctypes.byref(cursor)) or (cursor.x,cursor.y)!=(target.x,target.y)
+                or user.WindowFromPoint(cursor)!=window.hwnd or provider.identity(window.hwnd)!=window
+                or provider.client_rect(window.hwnd)!=rect):
+            raise ValueError('最终输入前目标窗口或鼠标已移动')
     count=user.SendInput(2,events,ctypes.sizeof(Input))
     if count!=2:
         if count==1:

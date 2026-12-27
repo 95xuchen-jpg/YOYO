@@ -14,8 +14,8 @@ from mss import mss
 
 from duo_run import Run, drive
 from duo_vision import DUNGEONS
-from duo_geometry import supported_shape, resolve_viewport, normalize
-from duo_input_guard import require_input_context
+from duo_geometry import supported_shape, resolve_viewport, normalize, ViewportUnconfirmed
+from duo_input_guard import require_input_context, retry_before_input
 from fruit_actions import click_client
 from windows_provider import WindowsClientProvider
 
@@ -177,24 +177,27 @@ def play(dungeons, rounds, windows, stop, emit):
                     frame = np.asarray(desktop.grab(box))[:,:,:3]
                     if layout()[0] == snapshot:
                         images, views = [], []
-                        for i,r in enumerate(rects):
-                            x, y = r.x-left, r.y-top
-                            crop=frame[y:y+r.height, x:x+r.width]
+                        raw=[frame[r.y-top:r.y-top+r.height,r.x-left:r.x-left+r.width] for r in rects]
+                        for i,crop in enumerate(raw):
                             try:
                                 view=resolve_viewport(crop)
-                            except ValueError as exc:
-                                raise ValueError(('主号' if i==0 else '副号')+'：'+str(exc)) from exc
+                            except ViewportUnconfirmed as exc:
+                                reason=('主号' if i==0 else '副号')+'：'+str(exc)
+                                last_images=[im.copy() for im in raw]
+                                break
                             views.append(view)
                             images.append(normalize(crop,view))
-                        signature = tuple((r.width,r.height,dpi,v) for (r,dpi),v in zip(snapshot,views))
-                        if signature != last_layout:
-                            for i,((r,dpi),v) in enumerate(zip(snapshot,views)):
-                                log(i,f'客户区 {r.width}×{r.height} · DPI {dpi} · 有效区 {v.width}×{v.height} +({v.x},{v.y})',0)
-                            last_layout = signature
-                        captured, viewports = snapshot, views
-                        last_images = images
-                        return images
-                    reason = '窗口位置正在变化'
+                        else:
+                            signature = tuple((r.width,r.height,dpi,v) for (r,dpi),v in zip(snapshot,views))
+                            if signature != last_layout:
+                                for i,((r,dpi),v) in enumerate(zip(snapshot,views)):
+                                    log(i,f'客户区 {r.width}×{r.height} · DPI {dpi} · 有效区 {v.width}×{v.height} +({v.x},{v.y})',0)
+                                last_layout = signature
+                            captured, viewports = snapshot, views
+                            last_images = images
+                            return images
+                    else:
+                        reason = '窗口位置正在变化'
                 captured = viewports = None
                 if not arranged and arrange_overlap(p, windows):
                     arranged = True
@@ -220,14 +223,17 @@ def play(dungeons, rounds, windows, stop, emit):
                 require_input_context(stopped=stopped, expected=captured,
                                       observed=lambda:layout()[0], hwnd=w.hwnd,
                                       foreground=user.GetForegroundWindow)
-            guard()
+            def retry_notice(reason):
+                log(i,'取消旧动作，重新取图：'+reason,0)
+            if retry_before_input(lambda:(guard(),True)[1],retry_notice) is False:
+                return False
             def check_swipe():
                 guard()
             swipes={'解除游戏省电模式':(322,492,224),'向后翻副本目录':(613,261,268),'向前翻副本目录':(240,592,268)}
             if action.name in swipes:
                 swipe(user,w,rect,check_swipe,stopped,*swipes[action.name],viewport=viewports[i])
                 return
-            click_client(p,w,rect,viewports[i].client_normalized(action.point,rect),before_send=guard)
+            return retry_before_input(lambda:click_client(p,w,rect,viewports[i].client_normalized(action.point,rect),before_send=guard),retry_notice)
         def run_one(name,index,total):
             nonlocal dungeon, last_images
             dungeon=name
