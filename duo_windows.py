@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import threading
 import time
+from uuid import uuid4
 from ctypes import wintypes
 
 import cv2
@@ -12,6 +13,7 @@ import numpy as np
 from mss import mss
 
 from duo_run import Run, drive
+from duo_vision import DUNGEONS
 from fruit_actions import click_client
 from windows_provider import WindowsClientProvider
 
@@ -141,7 +143,7 @@ def play(dungeons, rounds, windows, stop, emit):
 
     folder=Path.home()/'YOYO_Logs'
     folder.mkdir(parents=True,exist_ok=True)
-    path=folder / f'duo-{time.strftime("%Y%m%d-%H%M%S")}-{os.getpid()}.jsonl'
+    path=folder / f'duo-{time.strftime("%Y%m%d-%H%M%S")}-{os.getpid()}-{uuid4().hex[:10]}.jsonl'
     emit('日志：'+str(path))
     with mss() as desktop, path.open('x',encoding='utf8',buffering=1) as out:
         def log(i,event,step):
@@ -238,9 +240,19 @@ def play(dungeons, rounds, windows, stop, emit):
         return run_queue(dungeons,rounds,run_one,stopped,report=report)
 
 
+def validated_order(dungeons, rounds):
+    if isinstance(dungeons, (str, bytes)) or type(rounds) is not int or not 1<=rounds<=99:
+        raise ValueError('请选择副本并填写 1 至 99 的整数轮数')
+    names = tuple(dungeons)
+    if not names or any(not isinstance(n,str) or n not in DUNGEONS for n in names):
+        raise ValueError('队列含未知副本或未选择副本')
+    if len(set(names)) != len(names):
+        raise ValueError('队列含重复副本，请使用轮数设置')
+    return names*rounds
+
+
 def run_queue(dungeons,rounds,run_one,stopped,*,report=None):
-    if not dungeons or rounds<1:raise ValueError('请选择副本并填写正整数轮数')
-    order=tuple(dungeons)*rounds
+    order=validated_order(dungeons,rounds)
     completed = 0
     def record(state,index=0,name='',reason=''):
         if report is not None:
