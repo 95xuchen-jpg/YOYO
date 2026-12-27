@@ -6,6 +6,7 @@ import time
 from duo_trail import party_visible, same_portrait
 from duo_vision import Action, Vision, atlas_world, fruit_atlas_point, matching_rosters
 from duo_lobby import card_label, catalog_view
+from duo_reward import FruitRewardEvidence
 
 
 # Character positions recorded at each Fruit Troupe encounter, in route order.
@@ -60,6 +61,7 @@ class Run:
     def __init__(self, dungeon):
         self.vision = Vision(dungeon)
         self.roles = [Role(), Role()]
+        self.reward_evidence = [FruitRewardEvidence(), FruitRewardEvidence()] if self.vision.key=='fruit' else None
         self.host_created = self.join_selected = self.started = False
         self.swipe_before = None
         self.swipe_back = False
@@ -191,11 +193,17 @@ class Run:
                     if pos:r.close_to_goal=kind!='walk' and dist(pos,(gx,gy))<=330
             heading_to_target = (r.walk_goal is not None and r.index < len(self.vision.route[i]) and
                                  r.walk_goal == tuple(self.vision.route[i][r.index]))
-            if sc == 'battle' and (r.targeted or (tr and r.close_to_goal) or
-                                   (not tr and self.vision.key != 'clip7' and (r.routed or self.vision.key=='fruit' and heading_to_target))):
+            # A battle far from the intended Fruit encounter is not proof that
+            # the encounter was reached. The last observed coordinate must agree.
+            fruit_near = (self.vision.key=='fruit' and heading_to_target and r.position is not None
+                          and dist(r.position,self.world_target(i))<=650)
+            if self.started and r.entered and sc == 'battle' and (r.targeted or (tr and r.close_to_goal) or
+                                   (not tr and self.vision.key != 'clip7' and (r.routed or fruit_near))):
                 r.fought = True
             if r.fought and sc in ('field','map'):
                 r.advance()
+            if self.reward_evidence is not None and self.started and r.entered:
+                self.reward_evidence[i].observe(im,sc,now)
             if self.started and r.entered and sc == 'settle':
                 r.settled = True
             if r.settled and sc in ('port', 'beach', 'north_south'):

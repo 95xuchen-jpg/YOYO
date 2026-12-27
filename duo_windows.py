@@ -252,6 +252,9 @@ def play(dungeons, rounds, windows, stop, emit):
                         except Exception as save_error:
                             log(-1, '故障截图保存失败：'+str(save_error),0)
                 raise
+            if run.reward_evidence is not None:
+                for i,evidence in enumerate(run.reward_evidence):
+                    log(i,'水果剧团礼盒回执：'+evidence.status,0)
             log(-1,result,0)
             return result
         def report(event):
