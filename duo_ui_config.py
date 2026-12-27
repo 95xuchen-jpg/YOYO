@@ -5,7 +5,7 @@ from duo_vision import DUNGEONS
 
 AUTHOR='杜蕾斯'
 PRODUCT='飘流幻境新世界 · 双账号副本助手'
-VERSION='1.9.0-dev'
+VERSION='2.0.0-rc1'
 DEFAULT={'dungeons':['水果剧团'],'rounds':1,'title_filter':'飘流'}
 
 def validate_config(value):

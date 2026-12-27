@@ -5,6 +5,10 @@ on:
     paths:
       - '**/*.py'
       - 'requirements-build.txt'
+      - 'requirements-duo.txt'
+      - 'build_duo.ps1'
+      - 'duo_version_info.txt'
+      - 'DUO-V2-RELEASE.md'
       - 'build_windows.ps1'
       - '.github/workflows/windows-build.yml'
 jobs:
@@ -40,8 +44,10 @@ jobs:
         run: ./build_duo.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: YOYO_DuoDungeon_Win64
+          name: YOYO_DuoDungeon_V2.0.0_RC1_Win64
           path: |
-            dist/YOYO_DuoDungeon.exe
+            dist/YOYO_DuoDungeon_V2.0.0_RC1_Win64.exe
             dist/使用说明.md
+            dist/验收与回退.md
+            dist/duo_release_manifest.json
           if-no-files-found: error
