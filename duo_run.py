@@ -430,7 +430,8 @@ class Run:
             # Never click a fixed fallback point on an unverified reward screen.
             return Action('前往领奖', button) if button else None
         if sc=='dialog' and r.entered:
-            return Action('继续副本对话',v.find(im,'skip'))
+            button = v.find(im,'skip')
+            return Action('继续副本对话',button) if button else None
         if (v.key == 'clip7' and sc == 'field' and v.find(im, 'team_invite_text') and
                 not v.find(im, v.key+'_fieldname')):
             return Action('查看过关条件', (20,163))
@@ -517,11 +518,18 @@ def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.m
     last_progress=[started, started]
     signatures=[None,None]
     turn=0
+    return_since = return_deadline = None
+    safe_maps = ('port','beach','north_south')
     while not stopped():
         now=clock()
         if now-started >= duration:
             raise ValueError('本轮超过时限')
         images=capture()
+        if stopped():
+            return 'stopped'
+        now=clock()
+        if now-started >= duration:
+            raise ValueError('本轮超过时限')
         scenes=[run.vision.scene(im) for im in images]
         run.observe(images,scenes,now)
         for i,r in enumerate(run.roles):
@@ -532,16 +540,32 @@ def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.m
                 last_progress[i]=now
             if r.walk_goal and r.motion_time>last_progress[i]:
                 last_progress[i]=r.motion_time
-            waiting=run.vision.trail and (r.entered and i==1 and run.in_party or
-                r.entered and run.vision.trail.party_at and not run.in_party and
-                r.index>=run.vision.trail.party_at[i] and not run.party_ready())
-            if not waiting and not r.returned and not (r.entered and r.index>=len(run.vision.route[i])):
-                if now-last_progress[i] > (360 if scenes[i]=='battle' else 85):
-                    raise ValueError(f'{"主号" if i==0 else "副号"}长时间未推进：{scenes[i]}，路线第 {r.index+1} 段')
+            # Only intentional party rendezvous/standby may bypass the short
+            # watchdog. Unknown, battle and reward screens are still monitored.
+            waiting=(scenes[i] in ('field','map','party_panel') and run.vision.trail
+                and r.entered and (i==1 and run.in_party or
+                run.vision.trail.party_at and not run.in_party and
+                r.index>=run.vision.trail.party_at[i] and not run.party_ready()))
+            if not waiting and not r.returned:
+                route_done = r.entered and r.index>=len(run.vision.route[i])
+                limit = 360 if scenes[i]=='battle' else 120 if route_done else 85
+                if now-last_progress[i] > limit:
+                    reason = '路线已结束但未确认结算' if route_done else '长时间未推进'
+                    raise ValueError(f'{"主号" if i==0 else "副号"}{reason}：{scenes[i]}，路线第 {r.index+1} 段')
         if all(r.returned for r in run.roles):
-            if all(sc in ('port','beach','north_south') for sc in scenes):
-                return 'both_returned_after_settlement'
-            raise ValueError('双端结算后未同时处于安全起始地图，停止切换副本')
+            if return_deadline is None:
+                return_deadline = now+15
+            if all(sc in safe_maps for sc in scenes):
+                if return_since is None:
+                    return_since = now
+                elif now-return_since >= .35:
+                    return 'both_returned_after_settlement'
+            else:
+                return_since = None
+            if now>=return_deadline:
+                raise ValueError('双端结算后未同时稳定处于安全起始地图，停止切换副本')
+            wait(.12)
+            continue
         for i in (turn,1-turn):
             r=run.roles[i]
             action,step=unpack(run.propose(i,images,scenes,now))
@@ -553,6 +577,10 @@ def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.m
                 if now-r.last_time<(5 if action.name=='刷新房间列表' else 2):
                     continue
             fresh=capture()
+            if stopped():
+                return 'stopped'
+            if clock()-started >= duration:
+                raise ValueError('本轮超过时限')
             current=[run.vision.scene(im) for im in fresh]
             independent = run.started and r.entered and action.name in (
                 '展开副本地图','前往目标','按当前坐标寻路','途经地图路点','与目标交互','收起左侧面板')
@@ -562,6 +590,7 @@ def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.m
             same_step = (step==second_step or action.name=='按当前坐标寻路' and second_step is not None
                          and dist(step,second_step)<=60)
             if (not second or second.name!=action.name or not same_step or
+                second.point is None or action.point is None or
                 dist(second.point,action.point)>5 or stopped()):
                 continue
             if second.name not in ('坐标未推进，重新寻路','重新靠近目标','切换巡逻路点','重新定位目标','已到路线坐标','重复清怪巡逻'):
