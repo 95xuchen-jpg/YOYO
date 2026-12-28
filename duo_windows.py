@@ -17,6 +17,7 @@ from duo_checkpoint import QueueCheckpoint, safe_preentry_skip
 from duo_vision import DUNGEONS
 from duo_geometry import supported_shape, resolve_viewport, normalize, ViewportUnconfirmed
 from duo_input_guard import require_input_context, retry_before_input
+from duo_policy import input_lease, validate_game_action
 from fruit_actions import click_client
 from windows_provider import WindowsClientProvider
 
@@ -116,6 +117,12 @@ def focus_for_input(provider, window, rect, stopped):
 
 
 def play(dungeons, rounds, windows, stop, emit, *, on_status=None):
+    validated_order(dungeons,rounds)
+    with input_lease():
+        return _play(dungeons,rounds,windows,stop,emit,on_status=on_status)
+
+
+def _play(dungeons, rounds, windows, stop, emit, *, on_status=None):
     if len(windows)!=2 or len({w.hwnd for w in windows})!=2 or len({w.pid for w in windows})!=2:
         raise ValueError('请选择两个不同游戏进程的窗口')
     p=WindowsClientProvider()
@@ -213,6 +220,7 @@ def play(dungeons, rounds, windows, stop, emit, *, on_status=None):
                 stop.wait(.2)
             raise InterruptedError('本轮已停止')
         def send(i,action):
+            validate_game_action(action)
             if stopped():
                 raise InterruptedError('本轮已停止')
             if not captured or not viewports or layout()[0] != captured:
