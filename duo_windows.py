@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 from mss import mss
 from mss.exception import ScreenShotError
-from duo_capture import crop_pair, CaptureUnavailable, capture_fresh
+from duo_capture import crop_pair, capture_box, CaptureUnavailable, capture_fresh
 from duo_diagnostics import failure_record, save_failure
 
 from duo_run import Run, drive, EntryUnavailable
@@ -183,12 +183,9 @@ def _play(dungeons, rounds, windows, stop, emit, *, on_status=None):
                 if rects:
                     snapshot = rects
                     rects = [r for r,dpi in snapshot]
-                    left, top = min(r.x for r in rects), min(r.y for r in rects)
-                    box = dict(left=left, top=top,
-                               width=max(r.x+r.width for r in rects)-left,
-                               height=max(r.y+r.height for r in rects)-top)
                     sample_at=time.monotonic()
                     try:
+                        box=capture_box(rects)
                         raw=crop_pair(desktop.grab(box),box,rects)
                     except (ScreenShotError,CaptureUnavailable) as exc:
                         raw=None

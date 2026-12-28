@@ -6,6 +6,21 @@ class CaptureUnavailable(ValueError):
     pass
 
 
+MAX_CAPTURE_PIXELS=32_000_000
+
+
+def capture_box(rects):
+    if len(rects)!=2 or any(r.width<=0 or r.height<=0 for r in rects):
+        raise CaptureUnavailable('双窗客户区尺寸无效')
+    left=min(r.x for r in rects)
+    top=min(r.y for r in rects)
+    width=max(r.x+r.width for r in rects)-left
+    height=max(r.y+r.height for r in rects)-top
+    if width*height>MAX_CAPTURE_PIXELS:
+        raise CaptureUnavailable('双窗距离过远或截图区域过大，请将窗口移近')
+    return dict(left=left,top=top,width=width,height=height)
+
+
 def crop_pair(frame,box,rects):
     frame=np.asarray(frame)
     expected=(box['height'],box['width'])

@@ -31,5 +31,5 @@ class QueueCheckpoint:
         data=dict(schema=1,queue_state=state,completed=event['completed'],skipped=event['skipped'],
                   pending=event['pending'],items=self.items,resume_policy='manual_review_server_counts')
         temporary=self.path.with_suffix('.tmp')
-        temporary.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
+        temporary.write_text(json.dumps(data,ensure_ascii=False,separators=(',',':')),encoding='utf-8')
         temporary.replace(self.path)
