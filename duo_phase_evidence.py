@@ -40,3 +40,15 @@ class PhaseEvidence:
             metadata.append(row)
         save_failure(self.folder/'index.json',dict(schema=1,dungeon=self.dungeon,queue_index=self.index,
             outcome=outcome,auto_battle_state_verified=False,server_state_verified=False,samples=metadata))
+
+
+class EvidenceBudget:
+    def __init__(self):
+        self.seen=set()
+    def claim(self,dungeon,outcome):
+        category='success' if outcome=='both_returned_after_settlement' else 'failure'
+        key=(dungeon,category)
+        if key in self.seen or len(self.seen)>=20:
+            return False
+        self.seen.add(key)
+        return True

@@ -14,10 +14,11 @@ from mss import mss
 from mss.exception import ScreenShotError
 from duo_capture import crop_pair, capture_box, CaptureUnavailable, capture_fresh
 from duo_diagnostics import failure_record, save_failure
-from duo_phase_evidence import PhaseEvidence
+from duo_phase_evidence import PhaseEvidence, EvidenceBudget
 
 from duo_run import Run, drive, EntryUnavailable
 from duo_checkpoint import QueueCheckpoint, safe_preentry_skip
+from duo_session_report import write_report
 from duo_vision import DUNGEONS
 from duo_geometry import supported_shape, resolve_viewport, normalize, ViewportUnconfirmed
 from duo_input_guard import require_input_context, retry_before_input, InputContextChanged
@@ -173,6 +174,7 @@ def _play(dungeons, rounds, windows, stop, emit, *, on_status=None):
         last_layout = None
         last_images = None
         captured_at = None
+        evidence_budget = EvidenceBudget()
         def capture():
             nonlocal captured, viewports, last_images, last_layout, captured_at
             captured = viewports = captured_at = None
@@ -260,6 +262,8 @@ def _play(dungeons, rounds, windows, stop, emit, *, on_status=None):
             run=Run(name)
             trace=PhaseEvidence(path.with_name(f'{path.stem}-{index}-evidence'),index,name)
             def save_trace(outcome):
+                if not evidence_budget.claim(name,outcome):
+                    return
                 try:
                     trace.save(outcome)
                 except Exception as exc:
@@ -318,7 +322,15 @@ def _play(dungeons, rounds, windows, stop, emit, *, on_status=None):
                 emit(f"队列统计：已完成 {event['completed']}/{event['total']}，"
                      f"跳过 {event['skipped']}，未处理或未确认 {event['pending']} · {event['state']}")
         dungeon=''
-        return run_queue(dungeons,rounds,run_one,stopped,report=report)
+        try:
+            return run_queue(dungeons,rounds,run_one,stopped,report=report)
+        finally:
+            try:
+                report_path=path.with_suffix('.summary.json')
+                write_report(report_path,checkpoint)
+                log(-1,'本轮汇总（本地）：'+str(report_path),0)
+            except Exception as exc:
+                log(-1,'本轮汇总保存失败：'+str(exc),0)
 
 
 def validated_order(dungeons, rounds):
