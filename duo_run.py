@@ -27,6 +27,7 @@ class Role:
     entered: bool = False
     settled: bool = False
     returned: bool = False
+    early_return_since: float | None = None
     close_to_goal: bool = False
     last_walk: float = -100
     position: tuple | None = None
@@ -222,6 +223,13 @@ class Run:
                 r.settled = True
                 if tr and tr.counter is not None:
                     self.counter_seen[i]=True
+            if self.started and r.entered and not r.settled and sc in ('port','beach','north_south'):
+                if r.early_return_since is None:
+                    r.early_return_since=now
+                elif now-r.early_return_since>=1.5:
+                    raise ValueError(('主号' if i==0 else '副号')+'未观察到结算已返回普通地图，禁止计作通关或重新入场')
+            else:
+                r.early_return_since=None
             if r.settled and sc in ('port', 'beach', 'north_south'):
                 r.returned = True
             if (self.vision.key == 'clip7' and r.entered and not self.slime_boss
@@ -476,6 +484,10 @@ class Run:
             button = v.find(im,'reward') or (v.find(im,'reward_alt',threshold=.65) if v.trail else None)
             # Never click a fixed fallback point on an unverified reward screen.
             return Action('前往领奖', button) if button else None
+        if r.settled:
+            # Never restart navigation after settlement, even if another stage
+            # or a transient false map recognition appears during exit.
+            return None
         if sc=='dialog' and r.entered:
             button = v.find(im,'skip')
             return Action('继续副本对话',button) if button else None
