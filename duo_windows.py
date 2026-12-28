@@ -16,7 +16,8 @@ from duo_capture import crop_pair, capture_box, CaptureUnavailable, capture_fres
 from duo_diagnostics import failure_record, save_failure
 from duo_phase_evidence import PhaseEvidence, EvidenceBudget
 
-from duo_run import Run, drive, EntryUnavailable
+from duo_run import Run, drive, EntryUnavailable, RunStalled
+from duo_safe_recovery import confirm_safe_return
 from duo_checkpoint import QueueCheckpoint, safe_preentry_skip
 from duo_session_report import write_report
 from duo_vision import DUNGEONS
@@ -282,6 +283,15 @@ def _play(dungeons, rounds, windows, stop, emit, *, on_status=None):
                         log(-1,'安全跳过未入场副本：'+str(exc),0)
                         save_trace('skipped_unavailable')
                         return 'skipped_unavailable'
+                if isinstance(exc,RunStalled) and not stopped():
+                    log(-1,'流程超时，尝试只读确认双端是否已经安全返城',0)
+                    if confirm_safe_return(capture,run.vision.scene,stopped,stop.wait):
+                        save_trace('failed_safe_return')
+                        log(-1,'双端已安全返城，标记失败并继续其他副本：'+str(exc),0)
+                        return 'failed_safe_return'
+                    if stopped():
+                        save_trace('stopped')
+                        return 'stopped'
                 save_trace('failed')
                 log(-1,'停止：'+str(exc),0)
                 try:

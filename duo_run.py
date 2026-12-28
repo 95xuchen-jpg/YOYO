@@ -59,6 +59,10 @@ class Role:
         self.move_to(self.index+1)
 
 
+class RunStalled(ValueError):
+    """A bounded flow timed out; only observed ordinary maps may authorize continuation."""
+
+
 class EntryUnavailable(ValueError):
     """Visible selected detail has no verified create button."""
 
@@ -142,7 +146,7 @@ class Run:
                     return
                 if self.entry_return_since is not None and elapsed<27:
                     return
-                raise ValueError(f'开始挑战后双端入场未确认：主号 {scenes[0]}，副号 {scenes[1]}')
+                raise RunStalled(f'开始挑战后双端入场未确认：主号 {scenes[0]}，副号 {scenes[1]}')
             elif elapsed >= 8 and scenes == ['room', 'room'] and not self.partial_entry:
                 # Only retry when both clients demonstrably remain in the lobby.
                 self.start_sent_at = None
@@ -629,13 +633,13 @@ def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.m
     while not stopped():
         now=clock()
         if now-started >= duration:
-            raise ValueError('本轮超过时限')
+            raise RunStalled('本轮超过时限')
         images=capture()
         if stopped():
             return 'stopped'
         now=clock()
         if now-started >= duration:
-            raise ValueError('本轮超过时限')
+            raise RunStalled('本轮超过时限')
         scenes=[run.vision.scene(im) for im in images]
         run.observe(images,scenes,now)
         if on_observation is not None:
@@ -663,7 +667,7 @@ def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.m
                 limit = 360 if scenes[i]=='battle' else 120 if route_done else 85
                 if now-last_progress[i] > limit:
                     reason = '路线已结束但未确认结算' if route_done else '长时间未推进'
-                    raise ValueError(f'{"主号" if i==0 else "副号"}{reason}：{scenes[i]}，路线第 {r.index+1} 段')
+                    raise RunStalled(f'{"主号" if i==0 else "副号"}{reason}：{scenes[i]}，路线第 {r.index+1} 段')
         if all(r.returned or r.aborted for r in run.roles):
             if return_deadline is None:
                 return_deadline = now+15
@@ -675,7 +679,7 @@ def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.m
             else:
                 return_since = None
             if now>=return_deadline:
-                raise ValueError('双端结算后未同时稳定处于安全起始地图，停止切换副本')
+                raise RunStalled('双端结算后未同时稳定处于安全起始地图，停止切换副本')
             wait(.12)
             continue
         for i in (turn,1-turn):
@@ -692,7 +696,7 @@ def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.m
             if stopped():
                 return 'stopped'
             if clock()-started >= duration:
-                raise ValueError('本轮超过时限')
+                raise RunStalled('本轮超过时限')
             current=[run.vision.scene(im) for im in fresh]
             independent = run.started and r.entered and action.name in (
                 '展开副本地图','前往目标','按当前坐标寻路','途经地图路点','与目标交互','收起左侧面板')
