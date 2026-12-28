@@ -5,7 +5,7 @@ import threading
 import time
 from pathlib import Path
 
-from duo_ui_config import AUTHOR, PRODUCT, VERSION, load_config, save_config, move_task
+from duo_ui_config import AUTHOR, PRODUCT, VERSION, load_config, save_config, move_task, strict_config, progress_summary
 from duo_vision import DUNGEONS
 
 
@@ -166,23 +166,45 @@ def launch(play,Provider,*,smoke=False):
         ttk.Label(settings,text=text,wraplength=580).grid(row=n,column=0,sticky='w',pady=5)
     def save():
         try:
-            save_config(config_path,dict(dungeons=selected,rounds=int(rounds.get()),title_filter=filter_text.get()))
+            save_config(config_path,strict_config(selected,int(rounds.get()),filter_text.get()))
             status.set('已保存任务偏好；不保存窗口身份。')
+            return True
         except (ValueError,OSError) as exc:
             messagebox.showerror('保存设置',str(exc))
-    ttk.Button(settings,text='保存任务配置',command=save).grid(row=7,column=0,sticky='w',pady=8)
+            return False
+    save_button=ttk.Button(settings,text='保存任务配置',command=save)
+    save_button.grid(row=7,column=0,sticky='w',pady=8)
 
     footer=ttk.Frame(root,padding=(12,0,12,10))
     footer.grid(row=2,column=0,sticky='ew')
     footer.columnconfigure(0,weight=1)
     status=tk.StringVar(value='请绑定两个独立游戏窗口')
+    queue_status=tk.StringVar(value='尚未运行')
     progress=ttk.Progressbar(footer,mode='determinate')
     progress.grid(row=0,column=0,columnspan=3,sticky='ew',pady=4)
-    ttk.Label(footer,textvariable=status,wraplength=650).grid(row=1,column=0,columnspan=3,sticky='w',pady=4)
+    ttk.Label(footer,textvariable=queue_status).grid(row=1,column=0,columnspan=3,sticky='w')
+    ttk.Label(footer,textvariable=status,wraplength=650).grid(row=2,column=0,columnspan=3,sticky='w',pady=4)
     stop=threading.Event()
     running=[False]
     closing=[False]
     messages=queue.Queue()
+    locked_widgets={}
+    def set_task_locked(value):
+        def visit(widget):
+            for child in widget.winfo_children():
+                if isinstance(child,(ttk.Button,ttk.Entry,ttk.Combobox,ttk.Checkbutton,ttk.Spinbox,tk.Listbox)):
+                    if value:
+                        locked_widgets[child]=child.cget('state')
+                        child.configure(state='disabled')
+                visit(child)
+        if value:
+            visit(task)
+            save_button.configure(state='disabled')
+        else:
+            for widget,state in locked_widgets.items():
+                widget.configure(state=state)
+            locked_widgets.clear()
+            save_button.configure(state='normal')
     def worker(names,count,pair):
         try:
             time.sleep(.35)
@@ -205,14 +227,16 @@ def launch(play,Provider,*,smoke=False):
                 status.set(value)
             elif kind=='progress':
                 progress.configure(maximum=max(1,value['total']),value=value['completed']+value['skipped'])
-                status.set(f"已完成 {value['completed']}/{value['total']} · 跳过 {value['skipped']} · {value['dungeon']}")
+                queue_status.set(progress_summary(value))
+                root.title(f'YOYO · {value["completed"]}/{value["total"]} 完成 · {value["skipped"]} 跳过 · 作者：{AUTHOR}')
             elif kind=='done':
                 running[0]=False
                 append_log(value)
                 status.set(value)
                 start_button.configure(state='normal')
                 stop_button.configure(state='disabled')
-                refresh_button.configure(state='normal')
+                set_task_locked(False)
+                root.title(f'{PRODUCT} V{VERSION} | 作者：{AUTHOR}')
                 if closing[0]:
                     root.destroy()
                     return
@@ -235,14 +259,16 @@ def launch(play,Provider,*,smoke=False):
             return
         if not messagebox.askokcancel('确认开始','请确认两端已开启游戏内自动战斗。运行期间助手最小化，F8停止。'):
             return
-        save()
+        if not save():
+            return
         names=tuple(selected)
         running[0]=True
         stop.clear()
         progress.configure(maximum=len(names)*count,value=0)
         start_button.configure(state='disabled')
         stop_button.configure(state='normal')
-        refresh_button.configure(state='disabled')
+        set_task_locked(True)
+        queue_status.set(f'已完成 0/{len(names)*count} · 跳过 0 · 未处理或未确认 {len(names)*count}')
         root.iconify()
         threading.Thread(target=worker,args=(names,count,tuple(pair)),daemon=False).start()
     def close():
@@ -253,16 +279,20 @@ def launch(play,Provider,*,smoke=False):
         else:
             root.destroy()
     start_button=ttk.Button(footer,text='开始任务',command=start)
-    start_button.grid(row=2,column=1,padx=4,sticky='ew')
+    start_button.grid(row=3,column=1,padx=4,sticky='ew')
     stop_button=ttk.Button(footer,text='停止 F8',command=stop.set,state='disabled')
-    stop_button.grid(row=2,column=2,padx=4,sticky='ew')
-    ttk.Label(footer,text=f'作者：{AUTHOR}').grid(row=2,column=0,sticky='w')
+    stop_button.grid(row=3,column=2,padx=4,sticky='ew')
+    ttk.Label(footer,text=f'作者：{AUTHOR}').grid(row=3,column=0,sticky='w')
     root.protocol('WM_DELETE_WINDOW',close)
     if smoke:
         root.withdraw()
         root.update_idletasks()
         assert len(selectors)==2 and len(flags)==10
         assert AUTHOR in root.title()
+        set_task_locked(True)
+        assert all(str(cb.cget('state'))=='disabled' for cb in selectors)
+        set_task_locked(False)
+        assert all(str(cb.cget('state'))=='readonly' for cb in selectors)
         root.destroy()
         return
     root.after(100,poll)

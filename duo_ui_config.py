@@ -35,6 +35,24 @@ def save_config(path,config):
     temp.write_text(json.dumps(validate_config(config),ensure_ascii=False,indent=2),encoding='utf-8')
     temp.replace(path)
 
+def strict_config(tasks,rounds,title):
+    if not isinstance(tasks,(list,tuple)) or not tasks or any(not isinstance(n,str) or n not in DUNGEONS for n in tasks) or len(set(tasks))!=len(tasks):
+        raise ValueError('请至少选择一个有效且不重复的副本')
+    if type(rounds) is not int or not 1<=rounds<=99:
+        raise ValueError('轮数须为1～99的整数')
+    if not isinstance(title,str) or not title.strip() or len(title.strip())>128:
+        raise ValueError('请填写有效的游戏窗口标题筛选')
+    return dict(dungeons=list(tasks),rounds=rounds,title_filter=title.strip())
+
+
+def progress_summary(event):
+    completed=event['completed']
+    skipped=event['skipped']
+    total=event['total']
+    pending=event['pending']
+    return f'已完成 {completed}/{total} · 跳过 {skipped} · 未处理或未确认 {pending}'
+
+
 def move_task(tasks,index,delta):
     result=list(tasks)
     target=index+delta
