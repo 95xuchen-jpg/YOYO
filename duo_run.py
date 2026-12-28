@@ -588,8 +588,10 @@ def matching_action(first,second,step,second_step):
     if not same_step:
         return False
     if first.name in INTERNAL_ACTIONS:
-        return first.point is None and second.point is None
-    return first.point is not None and second.point is not None and dist(first.point,second.point)<=5
+        return first.point in (None,(0,0)) and second.point in (None,(0,0))
+    def valid(point):
+        return point is not None and 0<point[0]<800 and 0<point[1]<448
+    return valid(first.point) and valid(second.point) and dist(first.point,second.point)<=5
 
 
 def unpack(proposal):

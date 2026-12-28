@@ -9,6 +9,7 @@ class InternalTransitionTests(unittest.TestCase):
         for name in INTERNAL_ACTIONS:
             with self.subTest(name=name):
                 self.assertTrue(matching_action(Action(name),Action(name),2,2))
+                self.assertTrue(matching_action(Action(name,None),Action(name,None),2,2))
                 self.assertFalse(matching_action(Action(name),Action(name),2,3))
                 self.assertFalse(matching_action(Action(name),Action(name,(30,30)),2,2))
 
