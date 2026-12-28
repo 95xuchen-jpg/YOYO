@@ -446,6 +446,9 @@ class Run:
             if i==1 and sc=='join_pin':
                 raise ValueError('副号出现了私房密码框，队列已停止。')
             if i == 1:
+                if sc in ('detail','other_detail') and not self.join_selected:
+                    close=v.find(im,'detail_close')
+                    return Action('返回副本目录',close) if close else None
                 if sc == 'catalog':
                     return Action('打开房间列表',(82,140))
                 if (sc == 'list' and scenes[0] == 'room' and
@@ -575,6 +578,20 @@ class Run:
         r.last_action, r.last_time = key, now
 
 
+INTERNAL_ACTIONS=frozenset(('坐标未推进，重新寻路','重新靠近目标','切换巡逻路点','重新定位目标','已到路线坐标','重复清怪巡逻'))
+
+
+def matching_action(first,second,step,second_step):
+    if second is None or first.name!=second.name:
+        return False
+    same_step=step==second_step or (first.name=='按当前坐标寻路' and step is not None and second_step is not None and dist(step,second_step)<=60)
+    if not same_step:
+        return False
+    if first.name in INTERNAL_ACTIONS:
+        return first.point is None and second.point is None
+    return first.point is not None and second.point is not None and dist(first.point,second.point)<=5
+
+
 def unpack(proposal):
     return proposal if isinstance(proposal,tuple) else (proposal,None)
 
@@ -664,13 +681,9 @@ def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.m
             if current[i]!=scenes[i] or (not independent and current!=scenes):
                 continue
             second,second_step=unpack(run.propose(i,fresh,current,clock()))
-            same_step = (step==second_step or action.name=='按当前坐标寻路' and second_step is not None
-                         and dist(step,second_step)<=60)
-            if (not second or second.name!=action.name or not same_step or
-                second.point is None or action.point is None or
-                dist(second.point,action.point)>5 or stopped()):
+            if not matching_action(action,second,step,second_step) or stopped():
                 continue
-            if second.name not in ('坐标未推进，重新寻路','重新靠近目标','切换巡逻路点','重新定位目标','已到路线坐标','重复清怪巡逻'):
+            if second.name not in INTERNAL_ACTIONS:
                 if send(i,second) is False:
                     break
             run.sent(i,second,second_step,clock())
