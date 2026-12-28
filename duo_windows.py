@@ -13,12 +13,13 @@ import numpy as np
 from mss import mss
 from mss.exception import ScreenShotError
 from duo_capture import crop_pair, CaptureUnavailable, capture_fresh
+from duo_diagnostics import failure_record, save_failure
 
 from duo_run import Run, drive, EntryUnavailable
 from duo_checkpoint import QueueCheckpoint, safe_preentry_skip
 from duo_vision import DUNGEONS
 from duo_geometry import supported_shape, resolve_viewport, normalize, ViewportUnconfirmed
-from duo_input_guard import require_input_context, retry_before_input
+from duo_input_guard import require_input_context, retry_before_input, InputContextChanged
 from duo_policy import input_lease, validate_game_action
 from fruit_actions import click_client
 from windows_provider import WindowsClientProvider
@@ -186,6 +187,7 @@ def _play(dungeons, rounds, windows, stop, emit, *, on_status=None):
                     box = dict(left=left, top=top,
                                width=max(r.x+r.width for r in rects)-left,
                                height=max(r.y+r.height for r in rects)-top)
+                    sample_at=time.monotonic()
                     try:
                         raw=crop_pair(desktop.grab(box),box,rects)
                     except (ScreenShotError,CaptureUnavailable) as exc:
@@ -209,7 +211,7 @@ def _play(dungeons, rounds, windows, stop, emit, *, on_status=None):
                                     log(i,f'客户区 {r.width}×{r.height} · DPI {dpi} · 有效区 {v.width}×{v.height} +({v.x},{v.y})',0)
                                 last_layout = signature
                             captured, viewports = snapshot, views
-                            captured_at = time.monotonic()
+                            captured_at = sample_at
                             last_images = images
                             return images
                     elif raw is not None:
@@ -237,6 +239,8 @@ def _play(dungeons, rounds, windows, stop, emit, *, on_status=None):
             if not focus_for_input(p,w,rect,stopped):
                 return False
             def guard():
+                if not capture_fresh(captured_at,time.monotonic()):
+                    raise InputContextChanged('本次截图已过期，拒绝旧动作')
                 require_input_context(stopped=stopped, expected=captured,
                                       observed=lambda:layout()[0], hwnd=w.hwnd,
                                       foreground=user.GetForegroundWindow)
@@ -269,6 +273,13 @@ def _play(dungeons, rounds, windows, stop, emit, *, on_status=None):
                         log(-1,'安全跳过未入场副本：'+str(exc),0)
                         return 'skipped_unavailable'
                 log(-1,'停止：'+str(exc),0)
+                try:
+                    evidence_path=path.with_name(f'{path.stem}-{index}-failure.json')
+                    age=None if captured_at is None else round(max(0,time.monotonic()-captured_at),3)
+                    save_failure(evidence_path,failure_record(run,exc,index,name,age))
+                    log(-1,'故障状态（本地）：'+str(evidence_path),0)
+                except Exception as evidence_error:
+                    log(-1,'故障状态保存失败：'+str(evidence_error),0)
                 # Save only the last already-captured game frames locally; never
                 # issue new game input or upload screenshots during recovery.
                 if not isinstance(exc, InterruptedError) and last_images is not None:
