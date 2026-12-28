@@ -11,6 +11,8 @@ from ctypes import wintypes
 import cv2
 import numpy as np
 from mss import mss
+from mss.exception import ScreenShotError
+from duo_capture import crop_pair, CaptureUnavailable, capture_fresh
 
 from duo_run import Run, drive, EntryUnavailable
 from duo_checkpoint import QueueCheckpoint, safe_preentry_skip
@@ -168,8 +170,10 @@ def _play(dungeons, rounds, windows, stop, emit, *, on_status=None):
         viewports = None
         last_layout = None
         last_images = None
+        captured_at = None
         def capture():
-            nonlocal captured, viewports, last_images, last_layout
+            nonlocal captured, viewports, last_images, last_layout, captured_at
+            captured = viewports = captured_at = None
             deadline = time.monotonic()+15
             notice = ''
             arranged = False
@@ -182,10 +186,13 @@ def _play(dungeons, rounds, windows, stop, emit, *, on_status=None):
                     box = dict(left=left, top=top,
                                width=max(r.x+r.width for r in rects)-left,
                                height=max(r.y+r.height for r in rects)-top)
-                    frame = np.asarray(desktop.grab(box))[:,:,:3]
-                    if layout()[0] == snapshot:
+                    try:
+                        raw=crop_pair(desktop.grab(box),box,rects)
+                    except (ScreenShotError,CaptureUnavailable) as exc:
+                        raw=None
+                        reason='截图暂不可用：'+str(exc)
+                    if raw is not None and layout()[0] == snapshot:
                         images, views = [], []
-                        raw=[frame[r.y-top:r.y-top+r.height,r.x-left:r.x-left+r.width] for r in rects]
                         for i,crop in enumerate(raw):
                             try:
                                 view=resolve_viewport(crop)
@@ -202,9 +209,10 @@ def _play(dungeons, rounds, windows, stop, emit, *, on_status=None):
                                     log(i,f'客户区 {r.width}×{r.height} · DPI {dpi} · 有效区 {v.width}×{v.height} +({v.x},{v.y})',0)
                                 last_layout = signature
                             captured, viewports = snapshot, views
+                            captured_at = time.monotonic()
                             last_images = images
                             return images
-                    else:
+                    elif raw is not None:
                         reason = '窗口位置正在变化'
                 captured = viewports = None
                 if not arranged and arrange_overlap(p, windows):
@@ -223,7 +231,7 @@ def _play(dungeons, rounds, windows, stop, emit, *, on_status=None):
             validate_game_action(action)
             if stopped():
                 raise InterruptedError('本轮已停止')
-            if not captured or not viewports or layout()[0] != captured:
+            if not captured or not viewports or not capture_fresh(captured_at,time.monotonic()) or layout()[0] != captured:
                 return False
             w, (rect,dpi) = windows[i], captured[i]
             if not focus_for_input(p,w,rect,stopped):
