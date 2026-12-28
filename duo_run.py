@@ -78,6 +78,8 @@ class Run:
         self.search_since = None
         self.search_refreshes = 0
         self.owner_frame = None
+        self.owner_seen_at = None
+        self.entry_seen = [False,False]
         self.spawn_since = None
         self.start_sent_at = None
         self.start_attempts = 0
@@ -105,10 +107,14 @@ class Run:
         if not self.started and self.start_sent_at is not None:
             inside = [sc in ('field', 'map', 'battle') for sc in scenes]
             self.partial_entry = self.partial_entry or any(inside)
+            for i,sc in enumerate(scenes):
+                if sc in ('field','map'):
+                    self.entry_seen[i]=True
+            verified=all(inside) and all(self.entry_seen)
             elapsed = now-self.start_sent_at
-            if not all(inside):
+            if not verified:
                 self.both_inside_since = None
-            if all(inside):
+            if verified:
                 if self.both_inside_since is None:
                     self.both_inside_since = now
                 if now-self.both_inside_since >= .35:
@@ -128,6 +134,7 @@ class Run:
         if not self.started:
             if scenes == ['room', 'list'] and self.vision.host_waiting(images[0]):
                 self.owner_frame = images[0].copy()
+                self.owner_seen_at = now
                 if self.search_since is None:
                     self.search_since = now
             # Only adopt an already-entered run at the recorded two-player starting point.
@@ -160,6 +167,7 @@ class Run:
                     self.start_attempts = 0
                     self.partial_entry = False
                     self.owner_frame = None
+                    self.owner_seen_at = None
                     self.swipe_before = None
                     self.swipe_back = False
             if i==0 and not self.started and sc=='catalog':
@@ -451,7 +459,10 @@ class Run:
                 and v.find(im,'third_empty') and v.find(images[1],'third_empty')
                 and v.find(im,'empty4') and v.find(images[1],'empty4')
                 and (matching_rosters(images) or
-                     self.owner_frame is not None and matching_rosters(images, self.owner_frame))):
+                     self.owner_frame is not None and self.owner_seen_at is not None
+                     and 0<=now-self.owner_seen_at<=10
+                     and 0<=self.last_join-self.owner_seen_at<=3
+                     and matching_rosters(images, self.owner_frame))):
                 if any(v.room_title_conflict(frame) for frame in images):
                     raise ValueError('房间副本名称与当前任务冲突，禁止开始挑战')
                 if self.start_attempts >= 3:
@@ -485,6 +496,7 @@ class Run:
             self.search_since = None
             self.search_refreshes = 0
             self.owner_frame = None
+            self.owner_seen_at = None
             self.start_attempts = 0
             self.partial_entry = False
             self.create_attempts+=1
@@ -505,6 +517,7 @@ class Run:
             self.start_sent_at = now
             self.start_attempts += 1
             self.partial_entry = False
+            self.entry_seen = [False,False]
             self.both_inside_since = None
         elif key=='邀请已绑定的副号':
             self.invited=True
