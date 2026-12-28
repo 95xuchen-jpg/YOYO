@@ -87,6 +87,7 @@ class Run:
         self.start_attempts = 0
         self.partial_entry = False
         self.both_inside_since = None
+        self.entry_return_since = None
         self.slime_boss = False
         self.invited = self.accepted = self.in_party = self.kills_done = False
         self.counter_seen = [False,False]
@@ -114,6 +115,11 @@ class Run:
                     self.entry_seen[i]=True
             verified=all(inside) and all(self.entry_seen)
             elapsed = now-self.start_sent_at
+            if all(sc in ('port','beach','north_south') for sc in scenes):
+                if self.entry_return_since is None:
+                    self.entry_return_since=now
+            else:
+                self.entry_return_since=None
             if not verified:
                 self.both_inside_since = None
             if verified:
@@ -127,6 +133,15 @@ class Run:
                 else:
                     raise ValueError('双端入场画面尚未稳定')
             elif elapsed >= 25:
+                if self.entry_return_since is not None and now-self.entry_return_since>=1:
+                    # No confirmed entry or settlement: only allow safe continuation
+                    # after both clients have returned to known ordinary maps.
+                    for role in self.roles:
+                        role.aborted=True
+                    self.start_sent_at=None
+                    return
+                if self.entry_return_since is not None and elapsed<27:
+                    return
                 raise ValueError(f'开始挑战后双端入场未确认：主号 {scenes[0]}，副号 {scenes[1]}')
             elif elapsed >= 8 and scenes == ['room', 'room'] and not self.partial_entry:
                 # Only retry when both clients demonstrably remain in the lobby.
@@ -535,6 +550,7 @@ class Run:
             self.partial_entry = False
             self.entry_seen = [False,False]
             self.both_inside_since = None
+            self.entry_return_since = None
         elif key=='邀请已绑定的副号':
             self.invited=True
             self.invite_attempts+=1
