@@ -44,9 +44,9 @@ jobs:
         run: ./build_duo.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: YOYO_DuoDungeon_V2.2.0_RC3_Win64
+          name: YOYO_DuoDungeon_V2.2.1_RC4_Win64
           path: |
-            dist/YOYO_DuoDungeon_V2.2.0_RC3_Win64.exe
+            dist/YOYO_DuoDungeon_V2.2.1_RC4_Win64.exe
             dist/使用说明.md
             dist/验收与回退.md
             dist/duo_release_manifest.json
