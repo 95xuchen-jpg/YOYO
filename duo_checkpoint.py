@@ -23,7 +23,8 @@ class QueueCheckpoint:
         elif event['index']:
             item=self.items[event['index']-1]
             statuses={'item_started':'in_progress','item_complete':'settled_returned',
-                      'item_skipped':'skipped_unavailable','failed':'unconfirmed','incomplete':'unconfirmed'}
+                      'item_skipped':'skipped_unavailable','item_failed_returned':'failed_safe_return',
+                      'item_blocked':'blocked_after_failure','failed':'unconfirmed','incomplete':'unconfirmed'}
             if state in statuses:
                 item.update(status=statuses[state],reason=event['reason'])
             elif state=='stopped' and item['status']=='in_progress':

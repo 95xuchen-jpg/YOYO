@@ -28,6 +28,7 @@ class Role:
     settled: bool = False
     returned: bool = False
     early_return_since: float | None = None
+    aborted: bool = False
     close_to_goal: bool = False
     last_walk: float = -100
     position: tuple | None = None
@@ -219,7 +220,7 @@ class Run:
                 r.advance()
             if self.reward_evidence is not None and self.started and r.entered:
                 self.reward_evidence[i].observe(im,sc,now)
-            if self.started and r.entered and sc == 'settle':
+            if self.started and r.entered and not r.aborted and sc == 'settle':
                 r.settled = True
                 if tr and tr.counter is not None:
                     self.counter_seen[i]=True
@@ -227,7 +228,7 @@ class Run:
                 if r.early_return_since is None:
                     r.early_return_since=now
                 elif now-r.early_return_since>=1.5:
-                    raise ValueError(('主号' if i==0 else '副号')+'未观察到结算已返回普通地图，禁止计作通关或重新入场')
+                    r.aborted = True
             else:
                 r.early_return_since=None
             if r.settled and sc in ('port', 'beach', 'north_south'):
@@ -411,7 +412,7 @@ class Run:
 
     def propose(self, i, images, scenes, now):
         v, r, im, sc = self.vision, self.roles[i], images[i], scenes[i]
-        if r.returned:
+        if r.returned or r.aborted or r.early_return_since is not None:
             return None
         if not self.started:
             if self.start_sent_at is not None:
@@ -603,7 +604,9 @@ def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.m
         scenes=[run.vision.scene(im) for im in images]
         run.observe(images,scenes,now)
         for i,r in enumerate(run.roles):
-            sig=(scenes[i],r.index,r.settled,r.returned)
+            sig=(scenes[i],r.index,r.settled,r.returned,r.aborted)
+            if r.aborted and (signatures[i] is None or not signatures[i][-1]):
+                log(i,'未结算提前返城，停止该端输入，等待另一端安全结束',r.index+1)
             if signatures[i]!=sig:
                 log(i,scenes[i],r.index+1)
                 signatures[i]=sig
@@ -618,20 +621,20 @@ def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.m
                 r.index>=run.vision.trail.party_at[i] and not run.party_ready()
                 or run.vision.trail.patrol and not run.kills_done and run.counter_seen[i]
                 and r.index>=run.vision.trail.patrol[i][1]))
-            if not waiting and not r.returned:
+            if not waiting and not r.returned and not r.aborted:
                 route_done = r.entered and r.index>=len(run.vision.route[i])
                 limit = 360 if scenes[i]=='battle' else 120 if route_done else 85
                 if now-last_progress[i] > limit:
                     reason = '路线已结束但未确认结算' if route_done else '长时间未推进'
                     raise ValueError(f'{"主号" if i==0 else "副号"}{reason}：{scenes[i]}，路线第 {r.index+1} 段')
-        if all(r.returned for r in run.roles):
+        if all(r.returned or r.aborted for r in run.roles):
             if return_deadline is None:
                 return_deadline = now+15
             if all(sc in safe_maps for sc in scenes):
                 if return_since is None:
                     return_since = now
                 elif now-return_since >= .35:
-                    return 'both_returned_after_settlement'
+                    return 'failed_safe_return' if any(r.aborted for r in run.roles) else 'both_returned_after_settlement'
             else:
                 return_since = None
             if now>=return_deadline:

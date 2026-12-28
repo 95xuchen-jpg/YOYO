@@ -324,6 +324,7 @@ def validated_order(dungeons, rounds):
 def run_queue(dungeons,rounds,run_one,stopped,*,report=None):
     order=validated_order(dungeons,rounds)
     completed = skipped = 0
+    blocked = set()
     def record(state,index=0,name='',reason=''):
         if report is not None:
             event=dict(state=state,index=index,dungeon=name,completed=completed,skipped=skipped,
@@ -337,6 +338,10 @@ def run_queue(dungeons,rounds,run_one,stopped,*,report=None):
             record('stopped',index,name,'未开始该项')
             return 'stopped'
         record('item_started',index,name)
+        if name in blocked:
+            skipped+=1
+            record('item_blocked',index,name,'此前入场未确认成功，本队列不重复消耗该副本次数')
+            continue
         try:
             result=run_one(name,index,len(order))
         except Exception as exc:
@@ -345,6 +350,11 @@ def run_queue(dungeons,rounds,run_one,stopped,*,report=None):
                 return 'stopped'
             record('failed',index,name,str(exc))
             raise ValueError(f'队列 {index}/{len(order)} · {name} 已停止：{exc}') from exc
+        if result=='failed_safe_return':
+            blocked.add(name)
+            skipped+=1
+            record('item_failed_returned',index,name,'未观察到双端结算，双方已安全返回；本队列不再重入此副本')
+            continue
         if result=='skipped_unavailable':
             skipped+=1
             record('item_skipped',index,name,'创建按钮不可用且未发出入场操作')

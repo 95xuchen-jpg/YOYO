@@ -12,9 +12,10 @@ class AsyncSettlementTests(unittest.TestCase):
         self.run.vision.find=Mock(return_value=None)
     def test_early_return_is_not_completion(self):
         self.run.observe(self.frames,['port','battle'],1)
-        with self.assertRaisesRegex(ValueError,'未观察到结算'):
-            self.run.observe(self.frames,['port','battle'],2.5)
+        self.run.observe(self.frames,['port','battle'],2.5)
+        self.assertTrue(self.run.roles[0].aborted)
         self.assertFalse(self.run.roles[0].returned)
+        self.assertIsNone(self.run.propose(0,self.frames,['port','battle'],3))
     def test_short_transient_port_does_not_fail(self):
         self.run.observe(self.frames,['port','battle'],1)
         self.run.observe(self.frames,['field','battle'],1.3)
