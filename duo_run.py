@@ -246,7 +246,7 @@ class Run:
 
     def party_ready(self):
         at=self.vision.trail.party_at
-        return at is not None and (self.vision.trail.patrol is None or self.kills_done) and all(r.entered and r.index>=n for r,n in zip(self.roles,at))
+        return at is not None and (self.vision.trail.patrol is None or self.kills_done) and all(r.entered and not r.aborted and r.index>=n for r,n in zip(self.roles,at))
 
     def party_action(self,i,images,scenes,now):
         v=self.vision
@@ -583,7 +583,7 @@ def poll_interval(scenes):
     return .25 if scenes==['battle','battle'] else .12
 
 
-def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.monotonic):
+def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.monotonic, on_observation=None):
     if duration is None:duration=1850 if run.vision.key in ('dark','ghost') else 1250
     started=clock()
     last_progress=[started, started]
@@ -603,6 +603,8 @@ def drive(run, capture, send, stopped, wait, log, *, duration=None, clock=time.m
             raise ValueError('本轮超过时限')
         scenes=[run.vision.scene(im) for im in images]
         run.observe(images,scenes,now)
+        if on_observation is not None:
+            on_observation(images,scenes,run,now)
         for i,r in enumerate(run.roles):
             sig=(scenes[i],r.index,r.settled,r.returned,r.aborted)
             if r.aborted and (signatures[i] is None or not signatures[i][-1]):

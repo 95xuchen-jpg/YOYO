@@ -15,7 +15,7 @@ def failure_record(run, error, index, dungeon, last_capture_age=None):
                            partial_entry=run.partial_entry),
                 roles=[dict(role=i,scene=r.scene,route_index=r.index,
                             position=r.position,walk_goal=r.walk_goal,last_action=r.last_action,
-                            entered=r.entered,settled=r.settled,returned=r.returned,
+                            entered=r.entered,settled=r.settled,returned=r.returned,aborted=r.aborted,
                             walk_failures=r.walk_failures,map_redraws=r.map_redraws)
                        for i,r in enumerate(run.roles)],
                 recovery='manual_review_required',server_state_verified=False)

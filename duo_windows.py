@@ -14,6 +14,7 @@ from mss import mss
 from mss.exception import ScreenShotError
 from duo_capture import crop_pair, capture_box, CaptureUnavailable, capture_fresh
 from duo_diagnostics import failure_record, save_failure
+from duo_phase_evidence import PhaseEvidence
 
 from duo_run import Run, drive, EntryUnavailable
 from duo_checkpoint import QueueCheckpoint, safe_preentry_skip
@@ -257,18 +258,27 @@ def _play(dungeons, rounds, windows, stop, emit, *, on_status=None):
             dungeon=name
             last_images = None
             run=Run(name)
+            trace=PhaseEvidence(path.with_name(f'{path.stem}-{index}-evidence'),index,name)
+            def save_trace(outcome):
+                try:
+                    trace.save(outcome)
+                except Exception as exc:
+                    log(-1,'阶段证据保存失败：'+str(exc),0)
             log(-1,f'开始队列 {index}/{total} · {name}',0)
             try:
-                result=drive(run,capture,send,stopped,stop.wait,log)
+                result=drive(run,capture,send,stopped,stop.wait,log,on_observation=trace.observe)
             except Exception as exc:
                 if isinstance(exc, InterruptedError) and stopped():
                     log(-1,'用户停止，保留本轮未完成状态',0)
+                    save_trace('stopped')
                     return 'stopped'
                 if isinstance(exc,EntryUnavailable) and not stopped() and last_images is not None:
                     scenes=[run.vision.scene(im) for im in last_images]
                     if safe_preentry_skip(run,scenes):
                         log(-1,'安全跳过未入场副本：'+str(exc),0)
+                        save_trace('skipped_unavailable')
                         return 'skipped_unavailable'
+                save_trace('failed')
                 log(-1,'停止：'+str(exc),0)
                 try:
                     evidence_path=path.with_name(f'{path.stem}-{index}-failure.json')
@@ -288,6 +298,7 @@ def _play(dungeons, rounds, windows, stop, emit, *, on_status=None):
                         except Exception as save_error:
                             log(-1, '故障截图保存失败：'+str(save_error),0)
                 raise
+            save_trace(result)
             if run.reward_evidence is not None:
                 for i,evidence in enumerate(run.reward_evidence):
                     log(i,'水果剧团礼盒回执：'+evidence.status,0)
